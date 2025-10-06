@@ -1,0 +1,60 @@
+
+Dr. Jhilik Bhattacharya
+Associate Professor & Associate Head
+Department: Computer Science and Engineering
+Institution: Thapar Institute of Engineering & Technology (TIET), Patiala
+
+Specialization:
+- Computer Vision
+- Image Processing
+- Deep Learning
+- Artificial Intelligence
+
+Email: jhilik@thapar.edu
+
+Education:
+- B.Tech. in Computer Engineering, WBUT, West Bengal, 2007
+- Ph.D. in Computer Engineering, NIT Durgapur, 2014
+
+Research Interests:
+- Computer Vision and Image Processing
+- Deep Learning and Neural Networks
+- Medical Image Retrieval
+- Face Recognition Systems
+- Scene Understanding
+- Autonomous Navigation
+- AI Applications in Healthcare and Assistive Technology
+
+Fellowships:
+- Postdoctoral Fellow, Trinity College Dublin, Ireland (Feb–Aug 2019)
+- Postdoctoral Fellow, University of Trieste, Italy (Nov 2016–Jun 2017)
+- Senior Research Fellow, CSIR-CMERI, Durgapur, India (2010–2013)
+- Junior Research Fellow, CSIR-CMERI, Durgapur, India (2008–2010)
+
+Projects:
+- Augmented Map-based Robot Navigation (TIET Seed Grant, 2014–16): Vision-based map building for autonomous navigation.
+- CAMEYE for the Visually Challenged (DST Project, 2019–21): Android-based object, face detection, and scene classification app.
+- Video-Based Training Technology for WHO Hand Hygiene Protocol (Glanta, Ireland, 2020): Video-based hand pose estimation and feedback system.
+- Area of Interest Detector (Samsung, 2021–22): OCR from mobile screenshots for recommendation systems.
+- On-device DL Execution (Samsung, 2021–22): Deployment of deep learning models on ARM devices.
+- Digital Village Project, Punjab (TIET-TAU Food Security Centre, 2021–22): Controlled-environment agriculture.
+- Manageable AI for Low-light Scene Understanding Tasks (Indo-Italy Research Grant, 2022–24).
+
+Notable Publications:
+- S Modi, J Bhattacharya, P Basak, "Multistep traffic speed prediction: A deep learning based approach," Expert Systems with Applications, 2021.
+- J Bhattacharya, T Bhatia, HS Pannu, "Improved search space shrinking for medical image retrieval using capsule architecture," Expert Systems with Applications, 2021.
+- J Bhattacharya, G Ramponi, "Speeded-up Convolution Neural Network for classification using multiscale decomposition," Neurocomputing, 2020.
+- B Kaur, J Bhattacharya, "Deep network for traffic detection and classification," Expert Systems with Applications, 2019.
+- B Kaur, J Bhattacharya, "Scene perception for visually impaired using deep convolutional networks," Journal of Electronic Imaging, 2019.
+
+Conferences (Selected):
+- Measuring Surgical Knot Tying with 3D Vision and VR Gloves, IMVIP, Dublin, 2019.
+- Real-time DNN-based Face Identification for the Blind, ApplePies, 2017.
+- Augmented Map-Based Traffic Density Estimation for Robot Navigation, IEEE Tensymp, 2018.
+
+Key Expertise:
+- Deep Learning Architectures
+- Neural Network Optimization
+- Image Classification & Retrieval
+- AI for Assistive Technology
+- Robotics and Autonomous Systems

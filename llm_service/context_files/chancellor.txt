@@ -1,7 +1,0 @@
-Chancellor — Thapar Institute of Engineering & Technology
-
-- Name: Shri R. R. Vederah
-- Role: Chancellor (formerly referred to as Chairperson or Board of Governors at Thapar)
-- Term: Current tenure is for the period 1 January 2022 to 31 December 2024 :contentReference[oaicite:0]{index=0}
-- Additional Info: Active in representing Thapar for key collaborations, such as a recent strategic tie-up with NVIDIA :contentReference[oaicite:1]{index=1}
-- 

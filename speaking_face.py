@@ -766,7 +766,7 @@ def main():
     os.makedirs(assets_folder, exist_ok=True)
     
     print("Instructions:")
-    print("1. Make sure services are running on ports 8001, 8002, 8003")
+    print("1. Make sure services are running on ports 8001, 8004, 8003")
     print("2. Controls:")
     print("   - SPACE: Start/Stop recording")
     print("   - R: Reset to wake word mode")

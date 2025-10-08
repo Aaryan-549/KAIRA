@@ -7,7 +7,7 @@ import os
 import uvicorn
 import io
 
-app = FastAPI(title="Simple KAIRA TTS Service", version="1.0.0")
+app = FastAPI(title="KAIRA TTS Service", version="1.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -19,11 +19,11 @@ app.add_middleware(
 
 @app.get("/")
 def root():
-    return {"message": "Simple KAIRA TTS Service", "status": "active"}
+    return {"message": "KAIRA TTS Service", "status": "active"}
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy", "service": "tts-simple"}
+    return {"status": "healthy", "service": "tts"}
 
 @app.post("/synthesize_realtime")
 async def synthesize_realtime(data: dict = Body(...)):
@@ -75,5 +75,5 @@ async def synthesize_realtime(data: dict = Body(...)):
         raise HTTPException(status_code=500, detail=f"TTS error: {str(e)}")
 
 if __name__ == "__main__":
-    print("Starting Simple KAIRA TTS Service...")
+    print("Starting KAIRA TTS Service...")
     uvicorn.run("simple_tts_service:app", host="0.0.0.0", port=8004, reload=False)

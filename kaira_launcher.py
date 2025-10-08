@@ -72,7 +72,7 @@ class KAIRALauncher:
         # Service definitions
         services = [
             ("stt_service.py", "STT Service", 8001),
-            ("tts_service.py", "TTS Service", 8002),
+            ("simple_tts_service.py", "TTS Service", 8004),
             ("llm_service.py", "LLM Service", 8003)
         ]
         
@@ -178,7 +178,7 @@ def main():
     # Check if required files exist
     required_files = [
         "stt_service.py",
-        "tts_service.py", 
+        "simple_tts_service.py", 
         "llm_service.py",
         "speaking_face.py"
     ]

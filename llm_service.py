@@ -5,8 +5,12 @@ import os
 import uvicorn
 from pydantic import BaseModel
 from typing import Optional, List, Dict
-import json
-
+from retrieval import get_top_k_chunks
+import numpy as np
+import sentence_transformers
+model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
+embeddings = np.load('RAG/embeddings.npy')
+chunks = np.load('RAG/chunks.npy', allow_pickle=True)
 app = FastAPI(title="KAIRA LLM Service", version="1.0.0")
 
 app.add_middleware(
@@ -125,23 +129,11 @@ KEYWORD_FILES = {
 }
 
 def load_context_files(user_input: str) -> str:
-    """Load relevant context files based on keywords in user input"""
-    user_input_lower = user_input.lower()
-    loaded_contexts = []
-    
-    for keyword, filename in KEYWORD_FILES.items():
-        if keyword in user_input_lower:
-            filepath = os.path.join(CONTEXT_DIR, filename)
-            if os.path.exists(filepath):
-                try:
-                    with open(filepath, "r", encoding="utf-8") as f:
-                        content = f.read().strip()
-                        if content and content not in loaded_contexts:
-                            loaded_contexts.append(content)
-                except Exception as e:
-                    print(f"Error loading context file {filename}: {e}")
-    
-    return "\n\n".join(loaded_contexts)
+    output = ""
+    for chunk in get_top_k_chunks(model, user_input, embeddings, chunks):
+        output += " " + chunk
+    return output
+
 
 def extract_text_from_response(response, debug=False):
     """Safely extract text from Gemini response"""
@@ -325,7 +317,7 @@ async def contextual_chat(data: dict = Body(...)):
         full_prompt += f"\n\nUser: {message}\nKAIRA:"
         
         response = client.models.generate_content(
-            model="gemini-2.0-flash-exp",
+            model="gemini-2.0-flash",
             contents=full_prompt
         )
         

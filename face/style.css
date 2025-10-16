@@ -1,0 +1,52 @@
+body {
+    background-color: #000;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    overflow: hidden;
+    margin: 0;
+}
+
+#interactive-face {
+    width: 25vw;
+    aspect-ratio: 1 / 1;
+
+    background-image: url('css_sprites.png'); 
+
+    background-size: 200% 300%;
+
+    background-repeat: no-repeat;
+    transition: background-position 0.1s steps(1, end);
+}
+
+
+/* Top Row */
+.face-expression.cool {       background-position: 0% 0%; }
+.face-expression.neutral {    background-position: 100% 0%; } 
+
+/* Middle Row */
+.face-expression.sad {        background-position: 0% 50%; }
+.face-expression.skeptical {  background-position: 100% 50%; } 
+
+/* Bottom Row */
+.face-expression.happy {      background-position: 0% 100%; }
+.face-expression.surprised {  background-position: 100% 100%; }
+
+
+@media (min-width: 1800px) {
+    #interactive-face {
+        width: 450px;
+    }
+}
+
+.controls {
+    margin-top: 40px;
+}
+button {
+    padding: 10px 20px;
+    font-size: 16px;
+    margin: 5px;
+    cursor: pointer;
+}

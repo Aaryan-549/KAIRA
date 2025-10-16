@@ -4,7 +4,6 @@ function TimeWidget() {
   const [currentTime, setCurrentTime] = useState(new Date())
   
   useEffect(() => {
-    // Update time every minute
     const timer = setInterval(() => {
       setCurrentTime(new Date())
     }, 60000)
@@ -31,9 +30,12 @@ function TimeWidget() {
   }
   
   return (
-    <div className="absolute top-6 left-6 flex items-center gap-3 text-white z-10">
-      <span className="text-4xl">{getTimeIcon()}</span>
-      <span className="text-sm font-medium">{formatDate()}</span>
+    <div className="absolute top-3 left-3 waveshare:top-4 waveshare:left-4 
+                    laptop-sm:top-6 laptop-sm:left-6 
+                    flex items-center gap-2 waveshare:gap-3 text-white z-10">
+      <span className="text-2xl waveshare:text-3xl laptop-md:text-4xl">{getTimeIcon()}</span>
+      <span className="text-[10px] waveshare:text-xs 
+                      laptop-sm:text-sm font-medium">{formatDate()}</span>
     </div>
   )
 }

@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+@custom-media --waveshare (width >= 1024px);
+@custom-media --laptop-sm (width >= 1280px);
+@custom-media --laptop-md (width >= 1440px);
+@custom-media --laptop-lg (width >= 1920px);

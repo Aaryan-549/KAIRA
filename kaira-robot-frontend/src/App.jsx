@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import RoboFaceSplash from './components/RoboFaceSplash'
-import Header from './components/Header'
-import StatusBar from './components/StatusBar'
-import TimeWidget from './components/TimeWidget'
-import Footer from './components/Footer'
-import GridLayout from './components/GridLayout'
+import RoboFaceSplash from './Components/RoboFaceSplash'
+import Header from './Components/Header'
+import StatusBar from './Components/StatusBar'
+import TimeWidget from './Components/TimeWidget'
+import Footer from './Components/Footer'
+import GridLayout from './Components/GridLayout'
 import './App.css'
 
 function App() {
@@ -40,7 +40,6 @@ function App() {
             <TimeWidget />
             <StatusBar />
             
-            {/* Reduced padding for better fit */}
             <div className="flex-1 flex flex-col 
                             px-2 py-2
                             pt-8 waveshare:pt-10 

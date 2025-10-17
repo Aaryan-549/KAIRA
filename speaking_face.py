@@ -28,8 +28,9 @@ class KAIRAFace:
         self.assets_folder = Path(assets_folder)
         
         # Audio settings
+        # Use 16 kHz and 16-bit integer samples for better STT compatibility
         self.chunk = 2048
-        self.sample_rate = 8000
+        self.sample_rate = 16000
         self.channels = 1
         
         # Amplitude tracking for mouth sync
@@ -102,6 +103,25 @@ class KAIRAFace:
         try:
             self.audio = pyaudio.PyAudio()
             print("Audio system initialized successfully")
+
+            # Print available audio devices for debugging microphone issues
+            try:
+                device_count = self.audio.get_device_count()
+                print(f"Found {device_count} audio devices:")
+                for i in range(device_count):
+                    info = self.audio.get_device_info_by_index(i)
+                    # Only print a concise summary to avoid huge logs
+                    print(f"  [{i}] {info.get('name')} - inputs: {info.get('maxInputChannels')}, outputs: {info.get('maxOutputChannels')}")
+
+                # Print default input device info if available
+                try:
+                    default_info = self.audio.get_default_input_device_info()
+                    print(f"Default input device: {default_info.get('name')} (index {default_info.get('index')})")
+                except Exception:
+                    # get_default_input_device_info may raise on some systems
+                    pass
+            except Exception as e:
+                print(f"Could not enumerate audio devices: {e}")
         except Exception as e:
             print(f"Error initializing audio: {e}")
             print("Audio features will be disabled")
@@ -174,8 +194,10 @@ class KAIRAFace:
             return
             
         try:
+            # Use 16-bit integer format which is widely supported by devices and
+            # compatible with many speech-to-text systems.
             self.input_stream = self.audio.open(
-                format=pyaudio.paFloat32,
+                format=pyaudio.paInt16,
                 channels=self.channels,
                 rate=self.sample_rate,
                 input=True,
@@ -192,14 +214,18 @@ class KAIRAFace:
     def audio_input_callback(self, in_data, frame_count, time_info, status):
         """Audio input callback to process amplitude and record audio"""
         try:
-            # Convert audio data to numpy array
-            audio_data = np.frombuffer(in_data, dtype=np.float32)
-            
-            # Calculate RMS amplitude for mouth sync
-            amplitude = np.sqrt(np.mean(audio_data**2))
+            # Convert raw bytes to int16 numpy array (matches paInt16 format)
+            audio_data = np.frombuffer(in_data, dtype=np.int16)
 
-            if amplitude < 0.01:  # Adjust this threshold
-              amplitude = 0.0
+            # Normalize to [-1.0, 1.0] float range for RMS calculation
+            audio_float = audio_data.astype(np.float32) / 32768.0
+
+            # Calculate RMS amplitude for mouth sync
+            amplitude = np.sqrt(np.mean(audio_float**2))
+
+            # Zero-out very small values to avoid flicker
+            if amplitude < 0.005:
+                amplitude = 0.0
             
             # Update amplitude for mouth animation (only when not speaking)
             if not self.is_speaking:
@@ -266,7 +292,8 @@ class KAIRAFace:
             if self.audio:
                 wf = wave.open(temp_filename, 'wb')
                 wf.setnchannels(self.channels)
-                wf.setsampwidth(self.audio.get_sample_size(pyaudio.paFloat32))
+                # Use sample width matching the input stream (paInt16)
+                wf.setsampwidth(self.audio.get_sample_size(pyaudio.paInt16))
                 wf.setframerate(self.sample_rate)
                 wf.writeframes(b''.join(self.recorded_frames))
                 wf.close()

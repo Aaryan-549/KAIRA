@@ -9,8 +9,8 @@ from retrieval import get_top_k_chunks
 import numpy as np
 import sentence_transformers
 model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
-embeddings = np.load('RAG/embeddings.npy')
-chunks = np.load('RAG/chunks.npy', allow_pickle=True)
+embeddings = np.load('embeddings/embeddings.npy')
+chunks = np.load('embeddings/chunks.npy', allow_pickle=True)
 app = FastAPI(title="KAIRA LLM Service", version="1.0.0")
 
 app.add_middleware(

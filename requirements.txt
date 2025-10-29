@@ -19,6 +19,8 @@ requests>=2.31.0
 # Google AI (Gemini API)
 google-genai>=0.3.0
 sentence-transformers>=2.4.0
+deepgram-sdk
+
 # Audio/Video codec support (for pydub)
 # Note: You may also need to install ffmpeg separately
 # Windows: choco install ffmpeg

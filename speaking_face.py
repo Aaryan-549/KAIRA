@@ -18,7 +18,7 @@ class KAIRAFace:
         pygame.mixer.init(frequency=22050, size=-16, channels=2, buffer=512)
         
         # Fullscreen setup
-        self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
+        self.screen = pygame.display.set_mode((1280,720))
         self.screen_width, self.screen_height = self.screen.get_size()
         pygame.display.set_caption("KAIRA")
         

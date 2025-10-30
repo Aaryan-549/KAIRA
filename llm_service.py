@@ -8,6 +8,8 @@ from typing import Optional, List, Dict
 from retrieval import get_top_k_chunks
 import numpy as np
 import sentence_transformers
+import requests
+
 model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
 embeddings = np.load('RAG/embeddings.npy')
 chunks = np.load('RAG/chunks.npy', allow_pickle=True)
@@ -20,6 +22,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Configuration for CV service
+CV_SERVICE_URL = "http://localhost:8000"  # Adjust port as needed
 
 # Initialize Gemini client - ADD YOUR API KEY HERE
 os.environ["GOOGLE_API_KEY"] = "AIzaSyDVxkF1FpaDf5LXY1W5nxMXegn51ZY9ZTM"  # Add your Google API key here
@@ -128,6 +133,46 @@ KEYWORD_FILES = {
     "neeraj kumar": "cs_head.txt"
 }
 
+def get_current_person() -> Optional[Dict[str, str]]:
+    """
+    Fetch the currently recognized person from the CV service
+    Returns: Dict with 'identity' and 'emotion' or None if service unavailable/unknown person
+    """
+    try:
+        response = requests.get(f"{CV_SERVICE_URL}/current_person", timeout=2)
+        if response.status_code == 200:
+            data = response.json()
+            # Only return if person is recognized (not "Unknown")
+            if data.get("identity") and data.get("identity") != "Unknown":
+                return data
+        return None
+    except Exception as e:
+        print(f"Could not fetch current person from CV service: {e}")
+        return None
+
+def build_conversation_context(recognized_person: Optional[Dict[str, str]] = None) -> str:
+    """
+    Build the dynamic conversation context including recognized person info
+    """
+    context = ""
+    
+    # Add recognized person context at the very beginning if available
+    if recognized_person:
+        identity = recognized_person.get("identity", "Unknown")
+        emotion = recognized_person.get("emotion", "Neutral")
+        
+        context += f"""### Current Conversation Context
+You are currently speaking with {identity}. Their current emotional state appears to be {emotion}.
+Tailor your responses appropriately based on who you're speaking with and their emotional state.
+Be warm and personalized in your interaction.
+
+"""
+    
+    # Add the main KAIRA context
+    context += KAIRA_CONTEXT
+    
+    return context
+
 def load_context_files(user_input: str) -> str:
     output = ""
     for chunk in get_top_k_chunks(model, user_input, embeddings, chunks):
@@ -178,6 +223,7 @@ async def chat_with_kaira(request: ChatRequest):
     """
     Chat with KAIRA using Gemini LLM
     Automatically loads relevant context based on message content
+    Includes information about the currently recognized person if available
     """
     if not client:
         return ChatResponse(
@@ -191,11 +237,14 @@ async def chat_with_kaira(request: ChatRequest):
         if not message:
             raise HTTPException(status_code=400, detail="No message provided")
         
+        # Get currently recognized person from CV service
+        recognized_person = get_current_person()
+        
+        # Build context with dynamic person information
+        full_context = build_conversation_context(recognized_person)
+        
         # Load specialized context if keywords are detected
         additional_context = load_context_files(message)
-        
-        # Build the complete prompt
-        full_context = KAIRA_CONTEXT
         
         if additional_context:
             full_context += f"\n\n[Additional Context]\n{additional_context}"
@@ -243,6 +292,7 @@ async def quick_response(data: dict = Body(...)):
     """
     Generate a quick response for real-time applications
     Optimized for speed with minimal context
+    Includes recognized person information
     """
     if not client:
         return {
@@ -256,12 +306,18 @@ async def quick_response(data: dict = Body(...)):
         if not message:
             return {"error": "No message provided"}
         
-        # Simplified prompt for faster response
-        quick_prompt = f"""You are KAIRA, Thapar University's intelligent assistant. 
-Respond briefly and professionally in 1-2 sentences.
-
-User: {message}
-KAIRA:"""
+        # Get currently recognized person
+        recognized_person = get_current_person()
+        
+        # Build quick prompt with person context if available
+        quick_prompt = "You are KAIRA, Thapar University's intelligent assistant.\n"
+        
+        if recognized_person:
+            identity = recognized_person.get("identity", "Unknown")
+            emotion = recognized_person.get("emotion", "Neutral")
+            quick_prompt += f"You are speaking with {identity}. Their emotional state is {emotion}.\n"
+        
+        quick_prompt += f"Respond briefly and professionally in 1-2 sentences.\n\nUser: {message}\nKAIRA:"
         
         response = client.models.generate_content(
             model="gemini-2.0-flash-exp",
@@ -273,7 +329,8 @@ KAIRA:"""
         return {
             "response": answer,
             "success": True,
-            "type": "quick_response"
+            "type": "quick_response",
+            "recognized_person": recognized_person.get("identity") if recognized_person else None
         }
         
     except Exception as e:
@@ -287,6 +344,7 @@ KAIRA:"""
 async def contextual_chat(data: dict = Body(...)):
     """
     Chat with full context loading for detailed conversations
+    Includes recognized person information
     """
     if not client:
         return {
@@ -302,11 +360,14 @@ async def contextual_chat(data: dict = Body(...)):
         if not message:
             return {"error": "No message provided"}
         
+        # Get currently recognized person
+        recognized_person = get_current_person()
+        
+        # Build context with person information
+        full_prompt = build_conversation_context(recognized_person)
+        
         # Load context files
         file_context = load_context_files(message)
-        
-        # Build comprehensive prompt
-        full_prompt = KAIRA_CONTEXT
         
         if file_context:
             full_prompt += f"\n\n[File Context]\n{file_context}"
@@ -327,7 +388,8 @@ async def contextual_chat(data: dict = Body(...)):
             "response": answer,
             "success": True,
             "context_loaded": bool(file_context),
-            "type": "contextual_chat"
+            "type": "contextual_chat",
+            "recognized_person": recognized_person.get("identity") if recognized_person else None
         }
         
     except Exception as e:

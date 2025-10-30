@@ -8,6 +8,8 @@ from deepface import DeepFace
 from fastapi import FastAPI, UploadFile, File, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from threading import Lock
+
 app = FastAPI()
 
 app.add_middleware(
@@ -19,13 +21,23 @@ app.add_middleware(
 )
 
 # -----------------------------
+# Shared state for current person
+# -----------------------------
+current_person_data = {
+    "identity": "Unknown",
+    "emotion": "Neutral",
+    "last_updated": None
+}
+person_lock = Lock()
+
+# -----------------------------
 # Load models and known faces
 # -----------------------------
 face_detector = dlib.get_frontal_face_detector()
 face_encoder = dlib.face_recognition_model_v1("./models/dlib_face_recognition_resnet_model_v1.dat")
 shape_predictor = dlib.shape_predictor("./models/shape_predictor_68_face_landmarks.dat")
 
-base_dir = "/Users/ishan/dev/satbot9000/Vision/images"
+base_dir = "./images"
 
 def load_people_images(base_dir):
     people = {}
@@ -57,6 +69,15 @@ print(f"✅ Loaded {len(known_faces)} known faces")
 # -----------------------------
 # Utils
 # -----------------------------
+def update_current_person(identity, emotion):
+    """Update the current person data in thread-safe manner"""
+    global current_person_data
+    with person_lock:
+        current_person_data["identity"] = identity
+        current_person_data["emotion"] = emotion
+        import time
+        current_person_data["last_updated"] = time.time()
+
 def detect_emotion(face_region):
     try:
         if face_region.size == 0:
@@ -78,6 +99,7 @@ def process_frame(frame):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     faces = face_detector(gray, 1)
     last_emotion = "Neutral"
+    last_identity = "Unknown"
 
     for face in faces:
         x, y, w, h = face.left(), face.top(), face.width(), face.height()
@@ -104,16 +126,43 @@ def process_frame(frame):
             print(f"❌ Unknown face detected (best distance: {min_distance:.4f})")
 
         last_emotion = detect_emotion(face_region)
+        last_identity = identity
         frame = display_recognition(frame, identity, last_emotion, (x, y, w, h))
-
+    
+    # Update global state with the last detected person
+    if faces:
+        update_current_person(last_identity, last_emotion)
+    
     return frame
 
+
+@app.get("/")
+def root():
+    return {
+        "message": "KAIRA Vision Service running",
+        "status": "active",
+        "description": "Facial recognition and emotion detection service"
+    }
+
+@app.get("/current_person")
+def get_current_person():
+    """
+    Returns the currently recognized person and their emotional state
+    Used by LLM service to personalize responses
+    """
+    with person_lock:
+        return {
+            "identity": current_person_data["identity"],
+            "emotion": current_person_data["emotion"],
+            "last_updated": current_person_data["last_updated"]
+        }
 
 @app.post("/analyze")
 async def analyze(file: UploadFile = File(...)):
     """
     Receives a frame, runs recognition + emotion detection,
     and returns the annotated frame as base64.
+    Also updates the current person state.
     """
     contents = await file.read()
     np_arr = np.frombuffer(contents, np.uint8)
@@ -126,7 +175,16 @@ async def analyze(file: UploadFile = File(...)):
         return JSONResponse({"error": "Frame encoding failed"}, status_code=500)
 
     frame_b64 = base64.b64encode(buffer.tobytes()).decode("utf-8")
-    return JSONResponse({"frame": frame_b64})
+    
+    # Return frame along with current person info
+    with person_lock:
+        return JSONResponse({
+            "frame": frame_b64,
+            "current_person": {
+                "identity": current_person_data["identity"],
+                "emotion": current_person_data["emotion"]
+            }
+        })
 
 @app.post("/stream")
 async def stream_audio(request: Request):

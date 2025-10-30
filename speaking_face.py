@@ -246,7 +246,7 @@ class KAIRAFace:
             
             payload = {"text": text}
             response = requests.post(
-                f"{self.tts_url}/synthesize_realtime",
+                f"{self.tts_url}/synthesize_online_realtime_mp3",
                 json=payload,
                 timeout=20
             )

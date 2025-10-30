@@ -9,7 +9,7 @@ import io
 import requests
 import json
 import base64
-
+from deepgram import DeepgramClient
 app = FastAPI(title="KAIRA TTS Service", version="1.0.0")
 
 app.add_middleware(
@@ -79,50 +79,47 @@ async def synthesize_realtime(data: dict = Body(...)):
 
 @app.post("/synthesize_online_realtime_mp3")
 async def synthesize_online_realtime_mp3(data: dict = Body(...)):
-    """Deepgram TTS returning MP3 audio"""
+    """Deepgram TTS returning WAV audio"""
     try:
-        from deepgram import DeepgramClient, SpeakOptions
-        
         text = data.get("text", "").strip()
         if not text:
             raise HTTPException(status_code=400, detail="No text provided")
         
         # Get API key from environment variable
-        DEEPGRAM_API_KEY = os.getenv("DEEPGRAM_API_KEY")
+        DEEPGRAM_API_KEY = "35b56dfa631b4ce1f1a420874c820355353d952a"
         if not DEEPGRAM_API_KEY:
             raise HTTPException(status_code=500, detail="DEEPGRAM_API_KEY not set")
         
-        # Initialize Deepgram client
-        deepgram = DeepgramClient(api_key=DEEPGRAM_API_KEY)
+        # Deepgram TTS API endpoint for WAV format
+        url = "https://api.deepgram.com/v1/speak?model=aura-asteria-en&encoding=linear16&container=wav&sample_rate=24000"
         
-        # Configure speech options
-        options = SpeakOptions(
-            model="aura-asteria-en",  # You can change to other models
-            encoding="mp3",
-            sample_rate=24000
-        )
+        headers = {
+            "Authorization": f"Token {DEEPGRAM_API_KEY}",
+            "Content-Type": "application/json"
+        }
         
-        # Generate speech
-        response = deepgram.speak.v("1").save(
-            filename=None,
-            source={"text": text},
-            options=options
-        )
+        payload = {
+            "text": text
+        }
         
-        # Get audio buffer
-        audio_buffer = response.stream.getvalue()
+        # Make request to Deepgram
+        response = requests.post(url, headers=headers, json=payload)
         
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Deepgram API error: {response.text}"
+            )
+        
+        # Return the audio content as WAV
         return Response(
-            content=audio_buffer,
-            media_type="audio/mpeg",
-            headers={"Content-Disposition": "inline; filename=speech.mp3"}
+            content=response.content,
+            media_type="audio/wav",
+            headers={"Content-Disposition": "inline; filename=speech.wav"}
         )
         
-    except ImportError:
-        raise HTTPException(
-            status_code=500, 
-            detail="Deepgram SDK not installed. Run: pip install deepgram-sdk"
-        )
+    except requests.exceptions.RequestException as e:
+        raise HTTPException(status_code=500, detail=f"Request error: {str(e)}")
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Deepgram TTS error: {str(e)}")
 

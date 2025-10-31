@@ -241,9 +241,13 @@ async def lifespan(app: FastAPI):
     
     if PIPER_AVAILABLE:
         try:
-            voice_path = Path("models/piper/en_US-lessac-medium.onnx")
+            # Try Amy voice first (better quality), fallback to lessac
+            voice_path = Path("models/piper/en_US-amy-medium.onnx")
+            if not voice_path.exists():
+                voice_path = Path("models/piper/en_US-lessac-medium.onnx")
+            
             if voice_path.exists():
-                print("   Loading Piper TTS (local, fast)...")
+                print(f"   Loading Piper TTS: {voice_path.name}...")
                 piper_voice = PiperVoice.load(str(voice_path))
                 print("   ✅ Piper TTS loaded - ~0.2-0.4s per sentence")
                 print("   💡 Using local neural TTS for minimum latency")

@@ -388,6 +388,11 @@ async def generate_response(query: str, context: str = "") -> str:
         if llm_type == "ollama":
             # Get model name from environment or use default
             ollama_model = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:1.5b-base")
+            
+            # Get optimization settings
+            num_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "512"))  # Smaller context = faster
+            temperature = float(os.environ.get("OLLAMA_TEMPERATURE", "0.7"))
+            
             response = ollama.chat(
                 model=ollama_model,
                 messages=[
@@ -395,8 +400,11 @@ async def generate_response(query: str, context: str = "") -> str:
                     {'role': 'user', 'content': query}
                 ],
                 options={
-                    'temperature': 0.7,
-                    'num_predict': 150
+                    'temperature': temperature,
+                    'num_predict': 100,  # Reduced for faster response
+                    'num_ctx': num_ctx,   # Smaller context window
+                    'top_p': 0.9,
+                    'top_k': 40
                 }
             )
             answer = response['message']['content'].strip()
@@ -448,18 +456,18 @@ async def synthesize_speech(text: str) -> str:
         if piper_voice:
             output_path = tempfile.mktemp(suffix=".wav")
             
+            # Collect all audio chunks
+            audio_bytes = b''
+            for audio_chunk in piper_voice.synthesize(text):
+                # AudioChunk has audio_int16_bytes property
+                audio_bytes += audio_chunk.audio_int16_bytes
+            
+            # Write to WAV file
             with wave.open(output_path, "wb") as wav_file:
                 wav_file.setnchannels(1)
-                wav_file.setsampwidth(2)
+                wav_file.setsampwidth(2)  # 16-bit audio
                 wav_file.setframerate(22050)
-                
-                # Synthesize using Piper (returns generator of audio chunks)
-                audio_chunks = []
-                for audio_bytes in piper_voice.synthesize(text):
-                    audio_chunks.append(audio_bytes)
-                
-                # Write all chunks to WAV file
-                wav_file.writeframes(b''.join(audio_chunks))
+                wav_file.writeframes(audio_bytes)
             
             return output_path
         

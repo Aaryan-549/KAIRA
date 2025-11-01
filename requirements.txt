@@ -15,6 +15,7 @@ pydub>=0.25.1
 
 # HTTP Requests
 requests>=2.31.0
+llama-cpp-python
 
 # Google AI (Gemini API)
 google-genai>=0.3.0

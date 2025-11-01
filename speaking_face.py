@@ -1,3 +1,4 @@
+from urllib import response
 import pygame
 import numpy as np
 import pyaudio
@@ -9,15 +10,20 @@ import tempfile
 from pathlib import Path
 import wave
 import math
-
+import sounddevice as sd
+import numpy as np
+from google.cloud import texttospeech
+import pyttsx3  # For audio playback
+  # For audio playback
 
 class KAIRAFace:
     def __init__(self):
         # Initialize pygame
         pygame.init()
         pygame.mixer.init(frequency=22050, size=-16, channels=2, buffer=512)
-        
         # Fullscreen setup
+        self.engine = pyttsx3.init()
+        self.client = texttospeech.TextToSpeechClient.from_service_account_file('C:\\Users\\User\\Desktop\\LLM\\KAIRA---Testing-Module\\service_key.json')
         self.screen = pygame.display.set_mode((1280,720))
         self.screen_width, self.screen_height = self.screen.get_size()
         pygame.display.set_caption("KAIRA")
@@ -26,7 +32,7 @@ class KAIRAFace:
         self.bg_color = (0, 0, 0)  # Black background
         self.accent_color = (0, 208, 255)  # Cyan/Blue accent (#00D0FF)
         self.accent_color_dim = (0, 150, 200)  # Dimmer cyan
-        
+        self.engine.connect('started-word', self.on_word)
         # Audio settings - CHANGED TO 16kHz for better STT compatibility
         self.chunk = 2048
         self.sample_rate = 16000  # Changed from 8000
@@ -38,7 +44,13 @@ class KAIRAFace:
         self.normalized_amplitude = 0.0
         self.is_speaking = False
         self.is_listening = False
-        
+        self.p = pyaudio.PyAudio()
+        self.stream = self.p.open(
+            format=pyaudio.paInt16,
+            channels=1,
+            rate=24000,
+            output=True
+        )
         # Audio stream
         self.audio = None
         self.input_stream = None
@@ -95,6 +107,9 @@ class KAIRAFace:
             print(f"Error initializing audio: {e}")
             self.audio = None
 
+    def on_word(self, name, location, length):
+        word = self.engine.utterance[location:location+length]
+        print(f"Speaking: {word}", flush=True)
 
     def start_audio_input_stream(self):
         """Start the audio input stream for listening"""
@@ -224,6 +239,28 @@ class KAIRAFace:
         threading.Thread(target=self._process_llm_request, args=(user_text,), daemon=True).start()
 
 
+    def speak_sentence(self,sentence):
+        input_text = texttospeech.SynthesisInput(text=sentence)
+        voice = texttospeech.VoiceSelectionParams(
+            language_code="en-US",  # Change for other languages
+            ssml_gender=texttospeech.SsmlVoiceGender.NEUTRAL
+        )
+        audio_config = texttospeech.AudioConfig(
+            audio_encoding=texttospeech.AudioEncoding.LINEAR16
+        )
+
+        response = self.client.synthesize_speech(
+            input=input_text,
+            voice=voice,
+            audio_config=audio_config
+        )
+
+        # Play audio (response.audio_content is bytes)
+        audio_np = np.frombuffer(response.audio_content, dtype=np.int16)
+        sd.play(audio_np, samplerate=24000)
+        sd.wait()
+
+
     def _process_llm_request(self, user_text):
         """Send request to LLM service and get response"""
         try:
@@ -236,29 +273,48 @@ class KAIRAFace:
             }
             
             response = requests.post(
-                f"{self.llm_url}/chat",
+                f"{self.llm_url}/local",
                 json=payload,
-                timeout=20
+                timeout=20,
+                stream=True  # Enable streaming
             )
-            
+
             if response.status_code == 200:
-                result = response.json()
-                if result.get('success'):
-                    ai_response = result.get('response', '')
-                    print(f"🤖 KAIRA: {ai_response}")
-                    
-                    self.conversation_history.append({"role": "user", "content": user_text})
-                    self.conversation_history.append({"role": "assistant", "content": ai_response})
-                    
-                    if len(self.conversation_history) > 20:
-                        self.conversation_history = self.conversation_history[-20:]
-                    
-                    self.speak_text(ai_response)
-                    
+                ai_response = ""  # Collect full response
+                
+                print(f"🤖 KAIRA: ", end="", flush=True)
+                
+                # Stream and display tokens in real-time
+                sentence = ""
+                ai_response = ""
+
+                for chunk in response.iter_content(chunk_size=None, decode_unicode=True):
+                    if chunk:
+                        sentence += chunk
+                        ai_response += chunk
+                        self.engine.say(chunk)
+                        self.engine.runAndWait()
+                        
+                        # Send complete sentence to TTS
+                        if sentence[-1] == '.':
+                            print(sentence, end="", flush=True)
+                            sentence = ""
+
+                # After stream ends, flush remaining audio
+                print()
+
+                # Update conversation history with complete response
+                self.conversation_history.append({"role": "user", "content": user_text})
+                self.conversation_history.append({"role": "assistant", "content": ai_response})
+                
+                if len(self.conversation_history) > 20:
+                   self.conversation_history = self.conversation_history[-20:]
+                
         except Exception as e:
             print(f"Error processing LLM request: {e}")
         finally:
             self.is_processing = False
+                
 
 
     def speak_text(self, text):

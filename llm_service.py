@@ -1,5 +1,6 @@
 from fastapi import FastAPI, HTTPException, Body
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 import google.genai as genai
 import os
 import uvicorn
@@ -9,11 +10,20 @@ from retrieval import get_top_k_chunks
 import numpy as np
 import sentence_transformers
 import requests
+from llama_cpp import Llama
 
 model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
 embeddings = np.load('RAG/embeddings.npy')
 chunks = np.load('RAG/chunks.npy', allow_pickle=True)
 app = FastAPI(title="KAIRA LLM Service", version="1.0.0")
+# Load the Gemma GGUF model
+llm = Llama(
+    model_path="C:\\Users\\User\\Desktop\\LLM\\KAIRA---Testing-Module\\gemma3n.gguf",
+    n_ctx=8192,           # Gemma supports 8K context
+    n_threads=8,
+    n_gpu_layers=0,       # Adjust based on your GPU
+    chat_format="gemma",  # Use Gemma chat format
+    verbose=False)
 
 app.add_middleware(
     CORSMiddleware,
@@ -398,7 +408,98 @@ async def contextual_chat(data: dict = Body(...)):
             "success": False,
             "error": str(e)
         }
+@app.post("/local")
+async def local_llm(request: ChatRequest):
+    """
+    Chat with KAIRA using local LLM with streaming
+    Automatically loads relevant context based on message content
+    Includes information about the currently recognized person if available
+    """
+    if not llm:  # Assuming you have llm loaded globally
+        raise HTTPException(
+            status_code=500, 
+            detail="Local LLM is not properly configured"
+        )
+    
+    try:
+        message = request.message.strip()
+        if not message:
+            raise HTTPException(status_code=400, detail="No message provided")
+        
+        # Get currently recognized person from CV service
+        recognized_person = get_current_person()
+        
+        # Build context with dynamic person information
+        full_context = build_conversation_context(recognized_person)
+        
+        # Load specialized context if keywords are detected
+        additional_context = load_context_files(message)
+        
+        if additional_context:
+            full_context += f"\n\n[Additional Context]\n{additional_context}"
+        
+        if request.context:
+            full_context += f"\n\n[User Context]\n{request.context}"
+        
+        # Add conversation history if provided
+        conversation_context = ""
+        if request.conversation_history:
+            conversation_context = "\n\n[Recent Conversation]\n"
+            for turn in request.conversation_history[-5:]:
+                role = turn.get("role", "user")
+                content = turn.get("content", "")
+                conversation_context += f"{role.title()}: {content}\n"
+        
+        # Construct messages for chat completion
+        messages = []
+        
+        # Add system message with context
+        if full_context:
+            messages.append({
+                "role": "system",
+                "content": full_context
+            })
+        
+        # Add conversation history
+        if request.conversation_history:
+            for turn in request.conversation_history[-5:]:
+                messages.append({
+                    "role": turn.get("role", "user"),
+                    "content": turn.get("content", "")
+                })
+        
+        # Add current user message
+        messages.append({
+            "role": "user",
+            "content": message
+        })
+        
+        # Create async generator for streaming
+        async def generate():
+            response_stream = llm.create_chat_completion(
+                messages=messages,
+                temperature=0.7,
+                max_tokens=512,
+                top_p=0.95,
+                stream=True
+            )
+            
+            for chunk in response_stream:
+                if "choices" in chunk:
+                    delta = chunk["choices"][0].get("delta", {})
+                    if "content" in delta:
+                        yield delta["content"]
+        
+        return StreamingResponse(
+            generate(),
+            media_type="text/plain"
+        )
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
+
+    
 @app.get("/test_connection")
 def test_gemini_connection():
     """Test Gemini API connection"""
@@ -430,6 +531,8 @@ def test_gemini_connection():
             "message": "Check your Google API key and internet connection"
         }
 
+
+
 if __name__ == "__main__":
     print("Starting KAIRA LLM Service...")
     if not os.environ.get("GOOGLE_API_KEY"):
@@ -438,7 +541,7 @@ if __name__ == "__main__":
         print("   Get your API key from: https://aistudio.google.com/app/apikey")
     else:
         print("Google API key found")
-    
+
     uvicorn.run(
         "llm_service:app",
         host="0.0.0.0",

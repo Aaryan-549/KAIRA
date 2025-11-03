@@ -381,6 +381,11 @@ pause
 $startFrontend | Out-File -FilePath "start_frontend.bat" -Encoding ascii
 
 Write-Host "✅ Startup scripts created" -ForegroundColor Green
+Write-Host "   - start_all.bat / start_all.ps1 (recommended)" -ForegroundColor Gray
+Write-Host "   - start_server.bat" -ForegroundColor Gray
+Write-Host "   - start_voice.bat" -ForegroundColor Gray
+Write-Host "   - start_frontend.bat" -ForegroundColor Gray
+Write-Host "   - stop_all.ps1" -ForegroundColor Gray
 
 # ==========================================
 # Setup Complete Summary

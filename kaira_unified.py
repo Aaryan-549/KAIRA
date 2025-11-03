@@ -66,7 +66,24 @@ try:
 except ImportError:
     GTTS_AVAILABLE = False
 
-# Piper TTS (local, fast)
+# Kokoro TTS (lightweight, fast, high-quality - PRIORITY!)
+try:
+    import kokoro_onnx
+    KOKORO_AVAILABLE = True
+except ImportError:
+    KOKORO_AVAILABLE = False
+    print("⚠️  Kokoro TTS not installed. Install with: pip install kokoro-onnx")
+
+# Edge-TTS (Microsoft neural voices - HIGH QUALITY, fast)
+try:
+    import edge_tts
+    import subprocess
+    EDGE_TTS_AVAILABLE = True
+except ImportError:
+    EDGE_TTS_AVAILABLE = False
+    print("⚠️  Edge-TTS not installed. Install with: pip install edge-tts")
+
+# Piper TTS (local, fast - FALLBACK)
 try:
     from piper.voice import PiperVoice
     import wave as wave_module
@@ -135,6 +152,8 @@ chroma_client = None
 rag_collection = None
 llm_client = None
 llm_type = None  # 'groq', 'ollama', or 'gemini'
+kokoro_tts = None  # Kokoro TTS instance
+edge_tts_voice = None  # Edge-TTS voice name
 piper_voice = None  # Piper TTS instance
 response_cache = {}
 
@@ -152,7 +171,7 @@ WHISPER_MODEL_SIZE = os.environ.get("WHISPER_MODEL", "base")
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load all models once at startup - critical for performance!"""
-    global whisper_model, chroma_client, rag_collection, llm_client, llm_type, piper_voice
+    global whisper_model, chroma_client, rag_collection, llm_client, llm_type, kokoro_tts, edge_tts_voice, piper_voice
     
     print("\n" + "="*70)
     print("🚀 KAIRA Unified Service - Starting up...")
@@ -236,10 +255,42 @@ async def lifespan(app: FastAPI):
         print("   ❌ No LLM available!")
         print("   💡 Recommendation: Install Ollama for local LLM")
     
-    # 4. TTS: Prioritize Piper (local, fast)
+    # 4. TTS: Prioritize Kokoro (lightweight, fast, high-quality!)
     print("🎤 Loading TTS...")
     
-    if PIPER_AVAILABLE:
+    kokoro_tts = None
+    edge_tts_voice = None
+    
+    # PRIORITY 1: Edge-TTS (Microsoft neural voices - FASTEST & HIGH QUALITY!)
+    if EDGE_TTS_AVAILABLE:
+        try:
+            print("   Initializing Edge-TTS (Microsoft neural voice)...")
+            # Friendly & Expressive voices:
+            # en-US-JennyNeural - Warm, friendly, conversational (BEST for assistant!)
+            # en-US-SaraNeural - Emotional, expressive, youthful
+            # en-US-AriaNeural - Professional, clear (less expressive)
+            edge_tts_voice = "en-US-JennyNeural"  # Warm, friendly, conversational
+            print("   ✅ Edge-TTS ready - High quality synthesis (~0.3-0.7s)")
+            print("   💡 Using Jenny Neural - Friendly & expressive voice")
+            piper_voice = "edge-tts"  # Flag to indicate Edge-TTS is active
+        except Exception as e:
+            print(f"   ⚠️  Edge-TTS failed: {e}")
+            edge_tts_voice = None
+    
+    # PRIORITY 2: Kokoro TTS (fallback if no internet)
+    if edge_tts_voice is None and KOKORO_AVAILABLE:
+        try:
+            print("   Initializing Kokoro TTS (lightweight neural voice)...")
+            kokoro_tts = kokoro_onnx.Kokoro("kokoro-v1.0.onnx", "voices-v1.0.bin")
+            print("   ✅ Kokoro TTS ready - Fast & high-quality synthesis (~0.3-0.5s)")
+            print("   💡 Using Kokoro neural voice for premium quality")
+            piper_voice = "kokoro"  # Flag to indicate Kokoro is active
+        except Exception as e:
+            print(f"   ⚠️  Kokoro TTS failed: {e}")
+            kokoro_tts = None
+    
+    # PRIORITY 3: Piper if Edge-TTS and Kokoro not available
+    if edge_tts_voice is None and kokoro_tts is None and PIPER_AVAILABLE:
         try:
             # Try Amy voice first (better quality), fallback to lessac
             voice_path = Path("models/piper/en_US-amy-medium.onnx")
@@ -259,14 +310,21 @@ async def lifespan(app: FastAPI):
             print(f"   ⚠️  Piper failed: {e}")
             piper_voice = None
     
-    if piper_voice is None and GTTS_AVAILABLE:
+    if edge_tts_voice is None and kokoro_tts is None and piper_voice is None and GTTS_AVAILABLE:
         print("   ⚠️  Using gTTS (fallback) - ~2-3s per sentence")
-        print("   💡 Install Piper for 10x faster TTS")
+        print("   💡 Install Edge-TTS for better quality: pip install edge-tts")
     
     print("\n" + "="*70)
-    if whisper_model and rag_collection and llm_client and piper_voice:
+    if whisper_model and rag_collection and llm_client and (edge_tts_voice or kokoro_tts or piper_voice):
         print("✅ KAIRA is ready with FULL LOCAL STACK!")
-        print("   Expected latency: ~1-2 seconds per interaction ⚡")
+        if edge_tts_voice:
+            print("   Expected latency: ~1-2 seconds per interaction ⚡⚡")
+            print("   Voice quality: PREMIUM (Microsoft Edge-TTS) 🎙️✨")
+        elif kokoro_tts:
+            print("   Expected latency: ~1-2 seconds per interaction ⚡⚡")
+            print("   Voice quality: HIGH (Kokoro neural) 🎙️✨")
+        else:
+            print("   Expected latency: ~1-2 seconds per interaction ⚡")
     else:
         print("✅ KAIRA is ready (some components using fallbacks)")
     print("="*70 + "\n")
@@ -391,7 +449,7 @@ async def generate_response(query: str, context: str = "") -> str:
         
         if llm_type == "ollama":
             # Get model name from environment or use default
-            ollama_model = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:1.5b-base")
+            ollama_model = os.environ.get("OLLAMA_MODEL", "llama3.2:1b")
             
             # Get optimization settings
             num_ctx = int(os.environ.get("OLLAMA_NUM_CTX", "512"))  # Smaller context = faster
@@ -405,7 +463,7 @@ async def generate_response(query: str, context: str = "") -> str:
                 ],
                 options={
                     'temperature': temperature,
-                    'num_predict': 100,  # Reduced for faster response
+                    'num_predict': 80,  # Reduced for faster response (was 100)
                     'num_ctx': num_ctx,   # Smaller context window
                     'top_p': 0.9,
                     'top_k': 40
@@ -454,10 +512,67 @@ async def generate_response(query: str, context: str = "") -> str:
         return "I apologize, but I'm experiencing technical difficulties. Please try again."
 
 async def synthesize_speech(text: str) -> str:
-    """Synthesize speech using Piper (local, fast) or fallback to gTTS"""
+    """Synthesize speech using Edge-TTS (fastest, premium), Kokoro, Piper, or fallback to gTTS"""
     try:
-        # PRIORITY 1: Piper TTS (local, 0.2-0.4s)
-        if piper_voice:
+        # PRIORITY 1: Edge-TTS (Microsoft neural voice - FASTEST & PREMIUM ~0.3-0.7s!)
+        if edge_tts_voice:
+            mp3_path = os.path.join(tempfile.gettempdir(), f"kaira_speech_{int(time.time()*1000)}.mp3")
+            wav_path = mp3_path.replace(".mp3", ".wav")
+            
+            # Generate speech with Edge-TTS with expressive settings
+            # rate: +5% (slightly faster, more energetic)
+            # pitch: +2Hz (slightly higher, friendlier)
+            communicate = edge_tts.Communicate(
+                text, 
+                edge_tts_voice, 
+                rate="+5%",      # Slightly faster for energy
+                pitch="+2Hz"     # Slightly higher for friendliness
+            )
+            await communicate.save(mp3_path)
+            
+            # Convert MP3 to WAV using pydub (no ffmpeg needed!)
+            try:
+                from pydub import AudioSegment
+                audio = AudioSegment.from_mp3(mp3_path)
+                audio = audio.set_frame_rate(22050)
+                audio = audio.set_channels(1)  # Mono for smaller file
+                audio.export(wav_path, format="wav")
+                
+                # Clean up MP3
+                if os.path.exists(mp3_path):
+                    os.remove(mp3_path)
+                
+                if os.path.exists(wav_path):
+                    print(f"   ✅ Edge-TTS audio saved: {wav_path}")
+                    return wav_path
+            except Exception as e:
+                print(f"   ⚠️  Audio conversion failed: {e}")
+                if os.path.exists(mp3_path):
+                    os.remove(mp3_path)
+        
+        # PRIORITY 2: Kokoro TTS (lightweight, fast, high-quality ~0.3-0.5s!)
+        elif kokoro_tts:
+            output_path = os.path.join(tempfile.gettempdir(), f"kaira_speech_{int(time.time()*1000)}.wav")
+            
+            # Generate speech with Kokoro (returns numpy array and sample rate)
+            samples, sample_rate = kokoro_tts.create(text, voice='af_sky', speed=1.1, lang='en-us')  # Slightly faster
+            
+            # Convert float32 samples to int16 for WAV
+            samples_int16 = (samples * 32767).astype(np.int16)
+            
+            # Save as WAV file using wave module
+            with wave.open(output_path, 'wb') as wav_file:
+                wav_file.setnchannels(1)  # Mono
+                wav_file.setsampwidth(2)  # 16-bit
+                wav_file.setframerate(sample_rate)
+                wav_file.writeframes(samples_int16.tobytes())
+            
+            if os.path.exists(output_path):
+                print(f"   ✅ Kokoro audio saved: {output_path}")
+                return output_path
+        
+        # PRIORITY 3: Piper TTS (local, 0.2-0.4s)
+        elif piper_voice and piper_voice != "pyttsx3" and piper_voice != "edge-tts" and piper_voice != "kokoro":
             output_path = tempfile.mktemp(suffix=".wav")
             
             # Collect all audio chunks
@@ -552,14 +667,19 @@ async def talk_to_kaira(audio: UploadFile = File(...)):
     
     try:
         # Save uploaded audio
+        t0 = time.time()
         temp_audio = tempfile.mktemp(suffix=".wav")
         with open(temp_audio, "wb") as f:
             f.write(await audio.read())
+        print(f"📁 File save: {time.time() - t0:.3f}s")
         
         # STEP 1: Speech to Text
+        t1 = time.time()
         print("🎤 Transcribing...")
         user_text = await transcribe_audio(temp_audio)
         os.remove(temp_audio)
+        stt_time = time.time() - t1
+        print(f"   STT took: {stt_time:.3f}s")
         
         if not user_text.strip():
             raise HTTPException(status_code=400, detail="No speech detected")
@@ -567,20 +687,29 @@ async def talk_to_kaira(audio: UploadFile = File(...)):
         print(f"👤 User: {user_text}")
         
         # STEP 2: Retrieve Context
+        t2 = time.time()
         print("📚 Retrieving context...")
         context = get_context_from_rag(user_text)
+        rag_time = time.time() - t2
+        print(f"   RAG took: {rag_time:.3f}s")
         
         # STEP 3: Generate Response
+        t3 = time.time()
         print("🤔 Generating response...")
         response_text = await generate_response(user_text, context)
+        llm_time = time.time() - t3
         print(f"🤖 KAIRA: {response_text}")
+        print(f"   LLM took: {llm_time:.3f}s")
         
         # STEP 4: Text to Speech
+        t4 = time.time()
         print("🎤 Synthesizing speech...")
         output_wav = await synthesize_speech(response_text)
+        tts_time = time.time() - t4
+        print(f"   TTS took: {tts_time:.3f}s")
         
         elapsed = time.time() - start_time
-        print(f"⚡ Total time: {elapsed:.2f}s\n")
+        print(f"⚡ Total: {elapsed:.2f}s [STT:{stt_time:.2f}s + RAG:{rag_time:.2f}s + LLM:{llm_time:.2f}s + TTS:{tts_time:.2f}s]\n")
         
         if output_wav:
             return FileResponse(
@@ -628,6 +757,30 @@ async def text_chat(data: dict):
             "success": False,
             "error": str(e)
         }
+
+@app.post("/synthesize_realtime")
+async def synthesize_realtime(data: dict):
+    """Fast TTS endpoint for streaming chunks"""
+    try:
+        text = data.get("text", "").strip()
+        if not text:
+            raise HTTPException(status_code=400, detail="No text provided")
+        
+        # Quick synthesis with Kokoro
+        output_wav = await synthesize_speech(text)
+        
+        if output_wav and os.path.exists(output_wav):
+            return FileResponse(
+                output_wav,
+                media_type="audio/wav",
+                headers={"Content-Disposition": "inline"}
+            )
+        else:
+            raise HTTPException(status_code=500, detail="TTS failed")
+    
+    except Exception as e:
+        print(f"❌ TTS endpoint error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.websocket("/talk_stream")
 async def talk_stream(websocket: WebSocket):

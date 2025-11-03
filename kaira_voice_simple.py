@@ -45,6 +45,7 @@ mouth_timer = 0
 blink_timer = 0
 is_blinking = False
 processing = False
+acknowledgment_cache = {}  # Cache acknowledgment audio files
 
 # Try Windows Speech Recognition
 try:
@@ -168,6 +169,10 @@ def listen_and_send():
         current_text = user_text
         
         print(f"👤 You said: {user_text}")
+        
+        # IMMEDIATE ACKNOWLEDGMENT - Play while processing!
+        play_acknowledgment()
+        
         status = "🧠 KAIRA thinking..."
         
         # Send to KAIRA with streaming response
@@ -190,8 +195,70 @@ def listen_and_send():
     
     processing = False
 
+def play_acknowledgment():
+    """Play a quick acknowledgment sound/phrase while processing - ASYNC (doesn't add to total time!)"""
+    global is_speaking, status, acknowledgment_cache
+    
+    import random
+    
+    # Longer, more natural acknowledgment phrases
+    acknowledgments = [
+        "Let me check that for you.",
+        "One moment, I'll help you with that.",
+        "Just a second, looking that up.",
+        "Sure, let me find that information.",
+        "Absolutely, give me just a moment.",
+    ]
+    
+    # Pick random acknowledgment
+    ack_text = random.choice(acknowledgments)
+    
+    print(f"💬 KAIRA: {ack_text}")
+    status = f"🔊 {ack_text}"
+    
+    # Play asynchronously in a separate thread so it doesn't block!
+    def play_async():
+        try:
+            # Check if we have this cached
+            if ack_text in acknowledgment_cache:
+                # Use cached audio - INSTANT!
+                cached_path = acknowledgment_cache[ack_text]
+                if cached_path.exists():
+                    print("  ⚡ Playing cached acknowledgment (async)")
+                    
+                    # Create a temporary mixer channel for acknowledgment
+                    # This allows it to play while processing continues
+                    sound = pygame.mixer.Sound(str(cached_path))
+                    sound.play()
+                    return
+            
+            # Not cached - generate and cache for next time
+            response = requests.post(
+                f"{SERVER_URL}/synthesize_realtime",
+                json={"text": ack_text},
+                timeout=5
+            )
+            
+            if response.status_code == 200:
+                # Save to cache directory
+                cache_path = Path(f"cache_ack_{hash(ack_text)}.wav")
+                cache_path.write_bytes(response.content)
+                
+                # Cache it
+                acknowledgment_cache[ack_text] = cache_path
+                
+                # Play using Sound (not music) so it doesn't block
+                sound = pygame.mixer.Sound(str(cache_path))
+                sound.play()
+        
+        except Exception as e:
+            print(f"⚠️  Acknowledgment skipped: {e}")
+    
+    # Start playback in background thread - DOESN'T BLOCK!
+    threading.Thread(target=play_async, daemon=True).start()
+
 def send_to_kaira_streaming(user_text):
-    """Send to KAIRA and stream TTS as response is generated"""
+    """Send to KAIRA - Streaming version for better UX"""
     global current_response, status, is_speaking
     
     try:
@@ -200,34 +267,30 @@ def send_to_kaira_streaming(user_text):
         start_time = time.time()
         status = "🧠 Generating response..."
         
-        # Stream from Ollama directly (no RAG for speed)
-        ollama_model = "llama3.2:1b"  # Better quality than tinyllama, still fast
+        # Use FAST model with NORMAL responses
+        ollama_model = "llama3.2:1b"
         
-        # Improved prompt for better answers
+        # Better prompt for conversational responses
         system_prompt = """You are KAIRA, the friendly AI receptionist at Thapar Institute of Engineering & Technology in Patiala, Punjab, India.
 
-CRITICAL RULES:
-- ONLY answer based on what you actually know about Thapar Institute
-- If asked about people, faculty, or specific details you don't have - say "I don't have that specific information right now, but I can help you find it"
-- Keep responses SHORT (1-2 sentences maximum)
-- Be warm and conversational
-- Never make up facts or names
+GUIDELINES:
+- Answer in 2-4 sentences (natural conversation length)
+- Be warm, helpful, and professional
+- Provide specific information when you have it
+- If you don't know something, offer to help find the information
+- Keep it conversational and friendly
 
-WHAT YOU KNOW:
+KEY INFORMATION:
 - Director: Dr. Padmanabh Singh
 - Location: Patiala, Punjab, India
 - Website: thapar.edu
-- You are the AI receptionist who helps with directions, general info, and routing questions
+- You help with directions, general queries, and routing questions
 
-WHAT YOU DON'T KNOW:
-- Specific faculty lists, student names, detailed course info
-- Say so politely if asked about these
-
-RESPOND AS: A helpful receptionist, not a search engine."""
+Be conversational and helpful!"""
         
         print(f"💬 Streaming from {ollama_model}...")
         
-        # Stream response
+        # STREAMING for better UX (speak while generating!)
         stream = ollama.chat(
             model=ollama_model,
             messages=[
@@ -236,15 +299,15 @@ RESPOND AS: A helpful receptionist, not a search engine."""
             ],
             stream=True,
             options={
-                'temperature': 0.6,  # More focused/accurate (was 0.8)
-                'num_predict': 80,  # Shorter responses (was 150)
+                'temperature': 0.7,  # Natural responses
+                'num_predict': 120,  # Longer responses (was 30)
                 'num_ctx': 1024,
                 'top_p': 0.9,
                 'top_k': 40
             }
         )
         
-        # Collect response and stream TTS in LARGER chunks (smooth but fast!)
+        # Stream and speak in intelligent chunks
         full_response = ""
         chunk_buffer = ""
         sentence_count = 0
@@ -253,30 +316,36 @@ RESPOND AS: A helpful receptionist, not a search engine."""
             content = chunk['message']['content']
             full_response += content
             chunk_buffer += content
-            print(content, end='', flush=True)  # Show progress
+            print(content, end='', flush=True)
             
-            # Speak when we have a complete sentence or enough text
-            # This is FASTER than waiting for entire response
-            if ('. ' in chunk_buffer or '! ' in chunk_buffer or '? ' in chunk_buffer or 
-                len(chunk_buffer) >= 100):  # Larger chunks = smoother
+            # Speak when we have a complete sentence
+            if ('. ' in chunk_buffer or '! ' in chunk_buffer or '? ' in chunk_buffer):
+                sentences = chunk_buffer.split('. ')
                 
-                sentence = chunk_buffer.strip()
-                if sentence and len(sentence) > 5:
-                    print(f"\n🔊 Speaking chunk {sentence_count + 1}...")
-                    
-                    # Speak this chunk while generating rest
-                    status = f"🔊 Speaking..."
-                    synthesize_and_play_chunk(sentence, is_last=False)
-                    sentence_count += 1
+                # Speak complete sentences, keep incomplete one in buffer
+                for i, sentence in enumerate(sentences[:-1]):
+                    sentence = sentence.strip() + '.'
+                    if len(sentence) > 10:  # Only speak meaningful sentences
+                        sentence_count += 1
+                        print(f"\n🔊 Speaking sentence {sentence_count}...")
+                        status = f"🔊 Speaking part {sentence_count}..."
+                        
+                        # Speak while continuing to generate
+                        synthesize_and_play_async(sentence, is_last=False)
                 
-                chunk_buffer = ""
+                # Keep the last incomplete sentence
+                chunk_buffer = sentences[-1] if sentences else ""
         
         print()  # New line
         
         # Speak any remaining text
         if chunk_buffer.strip() and len(chunk_buffer.strip()) > 5:
-            print(f"🔊 Speaking final chunk...")
-            synthesize_and_play_chunk(chunk_buffer.strip(), is_last=True)
+            print(f"🔊 Speaking final part...")
+            synthesize_and_play_async(chunk_buffer.strip(), is_last=True)
+        
+        # Wait for all audio to finish
+        while is_speaking or pygame.mixer.music.get_busy():
+            pygame.time.Clock().tick(30)
         
         current_response = full_response.strip()
         elapsed = time.time() - start_time
@@ -288,11 +357,11 @@ RESPOND AS: A helpful receptionist, not a search engine."""
         
     except ImportError:
         print("⚠️  Ollama not available, using regular endpoint")
-        # Fallback to regular method
         send_to_kaira_regular(user_text)
     except Exception as e:
-        print(f"❌ Streaming error: {e}")
-        # Fallback without traceback spam
+        print(f"❌ Error: {e}")
+        import traceback
+        traceback.print_exc()
         send_to_kaira_regular(user_text)
 
 def send_to_kaira_regular(user_text):
@@ -322,8 +391,8 @@ def send_to_kaira_regular(user_text):
         current_response = "Error communicating with KAIRA"
         status = "Error"
 
-def synthesize_and_play_chunk(text, is_last=False):
-    """Synthesize and play a chunk of text immediately - STREAMING STYLE"""
+def synthesize_and_play_async(text, is_last=False):
+    """Synthesize and queue audio for async playback during streaming"""
     global is_speaking
     
     try:
@@ -335,51 +404,45 @@ def synthesize_and_play_chunk(text, is_last=False):
         )
         
         if response.status_code == 200:
-            # Save audio with unique timestamp
-            temp_path = Path(f"kaira_chunk_{time.time()}.wav")
+            # Save with unique timestamp
+            temp_path = Path(f"kaira_stream_{int(time.time()*1000000)}.wav")
             temp_path.write_bytes(response.content)
             
-            # Mark as speaking
             is_speaking = True
             
-            # Initialize mixer only once at start
-            if not pygame.mixer.music.get_busy():
-                pygame.mixer.quit()
-                pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=8192)
-            
-            # Wait for previous chunk to finish smoothly
+            # Wait for previous audio to finish
             while pygame.mixer.music.get_busy():
-                pygame.time.Clock().tick(30)  # Faster polling for smoother transitions
+                pygame.time.Clock().tick(30)
             
-            # Small gap between chunks to avoid overlap
-            pygame.time.wait(50)
+            # Small gap between sentences
+            pygame.time.wait(100)
             
             # Play this chunk
             pygame.mixer.music.load(str(temp_path))
             pygame.mixer.music.set_volume(1.0)
             pygame.mixer.music.play()
             
-            # If last chunk, wait for completion
+            # If last chunk, mark as complete after playing
             if is_last:
                 while pygame.mixer.music.get_busy():
                     pygame.time.Clock().tick(30)
                 is_speaking = False
             
-            # Cleanup temp file after a delay (don't block)
-            def cleanup_later():
+            # Cleanup in background
+            def cleanup():
                 pygame.time.wait(500)
                 try:
                     temp_path.unlink()
                 except:
                     pass
             
-            threading.Thread(target=cleanup_later, daemon=True).start()
+            threading.Thread(target=cleanup, daemon=True).start()
         
     except Exception as e:
-        print(f"❌ TTS chunk error: {e}")
+        print(f"❌ TTS async error: {e}")
 
 def synthesize_and_play(text):
-    """Synthesize speech and play immediately"""
+    """Synthesize speech and play immediately - OPTIMIZED VERSION"""
     global is_speaking, status
     
     try:
@@ -392,17 +455,14 @@ def synthesize_and_play(text):
         
         if response.status_code == 200:
             # Save audio
-            temp_path = Path("kaira_voice.wav")
+            temp_path = Path(f"kaira_tts_{int(time.time()*1000)}.wav")
             temp_path.write_bytes(response.content)
             
-            # Play immediately
+            # Play immediately - NO MIXER REINIT (causes audio device errors!)
             is_speaking = True
             status = "🔊 KAIRA speaking..."
             
-            # Reinit for clean playback with larger buffer
-            pygame.mixer.quit()
-            pygame.mixer.init(frequency=22050, size=-16, channels=1, buffer=8192)
-            
+            # Just load and play - keep mixer running
             pygame.mixer.music.load(str(temp_path))
             pygame.mixer.music.set_volume(1.0)
             pygame.mixer.music.play()
@@ -411,29 +471,21 @@ def synthesize_and_play(text):
             
             # Wait for playback to finish
             while pygame.mixer.music.get_busy():
-                pygame.time.Clock().tick(10)
+                pygame.time.Clock().tick(30)  # Faster polling
             
             is_speaking = False
             status = "Press SPACE to speak"
             
-            # Unload music to release file handle
+            # Cleanup
             pygame.mixer.music.unload()
-            pygame.time.wait(200)  # Wait longer for file release
+            pygame.time.wait(100)
             
-            # Delete audio file after playing
             try:
                 temp_path.unlink()
-                print("   ✓ Cleaned up audio file")
-            except Exception as e:
-                # File might still be locked, try again
-                pygame.time.wait(200)
-                try:
-                    temp_path.unlink()
-                    print("   ✓ Cleaned up audio file (retry)")
-                except:
-                    print(f"   Note: Will cleanup next time")
+            except:
+                pass  # File might still be locked, that's okay
         else:
-            print("⚠️  TTS failed")
+            print(f"⚠️  TTS failed: {response.status_code}")
             status = "TTS error"
     
     except Exception as e:
@@ -519,7 +571,7 @@ def draw_ui():
     screen.blit(help_text, help_text.get_rect(center=(WINDOW_WIDTH // 2, WINDOW_HEIGHT - 30)))
 
 def main():
-    global screen, processing, is_speaking, status
+    global screen, processing, is_speaking, status, acknowledgment_cache
     
     # Clean up any leftover audio files from previous runs
     print("🧹 Cleaning up old audio files...")
@@ -545,6 +597,36 @@ def main():
     except:
         print("❌ KAIRA server not running!")
         return
+    
+    # Pre-cache acknowledgments for instant playback
+    print("\n🔊 Pre-generating acknowledgment phrases...")
+    ack_phrases = [
+        "Let me check that for you.",
+        "One moment, I'll help you with that.",
+        "Just a second, looking that up.",
+        "Sure, let me find that information.",
+        "Absolutely, give me just a moment.",
+    ]
+    
+    for phrase in ack_phrases:
+        try:
+            cache_path = Path(f"cache_ack_{hash(phrase)}.wav")
+            
+            if not cache_path.exists():  # Only generate if not cached
+                resp = requests.post(
+                    f"{SERVER_URL}/synthesize_realtime",
+                    json={"text": phrase},
+                    timeout=5
+                )
+                if resp.status_code == 200:
+                    cache_path.write_bytes(resp.content)
+                    acknowledgment_cache[phrase] = cache_path
+                    print(f"   ✓ Cached: '{phrase}'")
+            else:
+                acknowledgment_cache[phrase] = cache_path
+                print(f"   ✓ Found cached: '{phrase}'")
+        except Exception as e:
+            print(f"   ⚠️  Skipped '{phrase}': {e}")
     
     print()
     if MIC_AVAILABLE:

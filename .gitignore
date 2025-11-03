@@ -164,11 +164,38 @@ Thumbs.db
 *.model
 *.bin
 
+# Kokoro TTS model files (large - 310MB+)
+kokoro-v0_19.onnx
+kokoro-v1.0.onnx
+kokoro*.onnx
+voices-v1.0.bin
+voices*.bin
+*.onnx
+
+# Piper TTS models
+models/piper/
+*.onnx.json
+
+# Whisper model files
+*.pt
+
+# ChromaDB vector database
+chroma_db/
+*.db
+*.sqlite
+
+# Cached audio files
+cache_*.wav
+cache_*.mp3
+kaira_speech_*.wav
+temp_audio_*.wav
+
 # API keys and secrets
 .env.local
 .env.production
 secrets.json
 config.json
+api_keys.txt
 
 # Logs
 logs/
@@ -178,3 +205,7 @@ logs/
 *.dll
 *.dylib
 *.so.*
+
+# Temporary speech files
+temp/
+tmp/

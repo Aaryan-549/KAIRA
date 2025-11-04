@@ -8,6 +8,7 @@ import numpy as np
 import sentence_transformers
 import requests
 from llama_cpp import Llama
+from rag_cache import get_cached_answer, add_cached_answer
 
 # --- Local Model Setup ---
 try:
@@ -25,6 +26,12 @@ except Exception as e:
     embeddings = None
     chunks = None
     model = None
+
+# Cache embedder: use the RAG model if available, otherwise a small SentenceTransformer
+try:
+    cache_embedder = model if model is not None else sentence_transformers.SentenceTransformer('all-MiniLM-L6-v2')
+except Exception:
+    cache_embedder = sentence_transformers.SentenceTransformer('all-MiniLM-L6-v2')
 
 # Load the Gemma GGUF model
 try:
@@ -211,6 +218,19 @@ async def local_llm(request: ChatRequest):
         message = request.message.strip()
         if not message:
             raise HTTPException(status_code=400, detail="No message provided")
+
+        # --- Check cache first for a fast answer ---
+        try:
+            cached = get_cached_answer(message, cache_embedder, threshold=0.90)
+            if cached:
+                answer, score = cached
+                async def cached_gen():
+                    # Stream the cached answer immediately
+                    yield answer
+                return StreamingResponse(cached_gen(), media_type="text/plain")
+        except Exception:
+            # If cache lookup fails, continue to normal flow
+            pass
         
         # Get currently recognized person (will be None for now)
         recognized_person = get_current_person()
@@ -264,17 +284,28 @@ async def local_llm(request: ChatRequest):
         async def generate():
             response_stream = llm.create_chat_completion(
                 messages=messages,
-                temperature=0.7,
-                max_tokens=512,
+                temperature=request.temperature or 0.7,
+                max_tokens=request.max_tokens or 512,
                 top_p=0.95,
                 stream=True
             )
-            
+
+            # Accumulate the full response so we can cache it after the stream finishes
+            full_response = ""
             for chunk in response_stream:
                 if "choices" in chunk:
                     delta = chunk["choices"][0].get("delta", {})
                     if "content" in delta:
-                        yield delta["content"]
+                        text = delta["content"]
+                        full_response += text
+                        yield text
+
+            # After streaming completes, cache the result for future fast answers
+            try:
+                if full_response.strip():
+                    add_cached_answer(message, full_response, cache_embedder)
+            except Exception:
+                pass
         
         return StreamingResponse(
             generate(),

@@ -1,5 +1,3 @@
-# main.py
-
 import sys
 import traceback
 from kaira_core import KAIRACore

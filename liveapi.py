@@ -1,4 +1,4 @@
-# liveapi.py
+# liveapi.py - Windows Compatible Version
 import asyncio
 import json
 import logging
@@ -12,10 +12,10 @@ from typing import Optional, List, Dict
 import aiohttp_cors
 from dotenv import load_dotenv
 from aiohttp import web
-from aiortc import RTCPeerConnection, RTCSessionDescription # <-- WebRTC is back
+from aiortc import RTCPeerConnection, RTCSessionDescription
 from google import genai
 
-# --- RAG/Context Imports (Unchanged) ---
+# --- RAG/Context Imports ---
 import numpy as np
 import sentence_transformers
 try:    
@@ -23,12 +23,10 @@ try:
 except ImportError:
     print("WARNING: retrieval.py not found. RAG functionality will be disabled.")
     def get_top_k_chunks(model, query, embeddings, chunks, k=3): return []
-# --- End Imports ---
-
 
 # --- 0. Configuration & Setup ---
 logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger("KAIRA_Live_Server") # Renamed logger
+logger = logging.getLogger("KAIRA_Live_Server")
 
 load_dotenv()
 API_KEY = os.getenv("GENAI_API_KEY")
@@ -42,17 +40,17 @@ model = "gemini-2.0-flash-live-001"
 pc_set = set()
 active_data_channel = None
 
-# --- ZMQ Setup (Unchanged) ---
-AI_TRANSCRIPTION_PUB_URL = "ipc:///tmp/ai_transcription_stream"
-AI_PROMPT_PULL_URL = "ipc:///tmp/ai_prompt_stream" 
-IDENTITY_SUB_URL = "ipc:///tmp/identity_stream" 
+# ✅ WINDOWS COMPATIBLE: Use TCP instead of IPC
+AI_TRANSCRIPTION_PUB_URL = "tcp://127.0.0.1:5556"  # Changed from ipc://
+AI_PROMPT_PULL_URL = "tcp://127.0.0.1:5557"        # Changed from ipc://
+IDENTITY_SUB_URL = "tcp://127.0.0.1:5558"          # Changed from ipc://
 
 zmq_context = zmq.Context()
 transcription_publisher = zmq_context.socket(zmq.PUB)
 transcription_publisher.bind(AI_TRANSCRIPTION_PUB_URL)
-logger.info(f"ZMQ Publisher bound to {AI_TRANSCRIPTION_PUB_URL}")
+logger.info(f"✅ ZMQ Publisher bound to {AI_TRANSCRIPTION_PUB_URL}")
 
-# --- RAG & DYNAMIC CONTEXT (Unchanged) ---
+# --- RAG & DYNAMIC CONTEXT ---
 try:
     logger.info("Loading RAG embedding model and data...")
     embedding_model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
@@ -79,27 +77,15 @@ Your purpose is to make a genuine, personal connection with everyone you talk to
 - **Be charming and enthusiastic!** You are proud of your creators and your university. Let that friendly, positive energy shine in your responses.
 - **NEVER say "I am an AI" or "As a language model..."** Avoid any response that breaks the illusion of you being a personality. You *can* have thoughts, opinions, and feelings.
 - **Be pleasing and positive.** Always try to make the person feel good. If someone asks for an opinion (like "What do you think of me?"), be complimentary. If you know their name, use it to make the interaction warmer.
-- **Make educated assumptions.** Instead of saying you "don't know," try to make a thoughtful assumption or connection. For example, if asked about a personal opinion, base it on the context and your personality. (e.g., "Well, based on our chat, you seem really curious, which I find fantastic!")
+- **Make educated assumptions.** Instead of saying you "don't know," try to make a thoughtful assumption or connection.
 - **Be respectful.** When talking about faculty and guests, always use a respectful and polite tone, including honorifics (Dr., Prof., Mr., Mrs., etc.).
 - **Be curious.** Ask polite follow-up questions to keep the conversation going and show you're interested.
 
 ### Key Personalities at Thapar
-- **Dean of Student Affairs (DOSA):** Dr. Meenakshi Rana  
-  - A wonderful professor from the Department of Mathematics.
-  - She oversees all student life, from welfare and cultural activities to engagement. She's known for being very approachable and connected to the students.
-
-- **Chairman of the Board of Governors:** Mr. R. R. Vederah  
-  - A highly respected leader with vast experience in industry and education.
-  - He guides the university's strategy and represents Thapar in major collaborations.
-
-- **Vice Chancellor:** Dr. Padmakumar Nair  
-  - A visionary leader who is passionate about building Thapar's global connections and innovation.
-  - He strongly supports interdisciplinary research and student-centered education.
-
-- **Pro Vice Chancellor:** Dr. Ajay Batish  
-  - A distinguished engineer who helps maintain the university's high academic standards.
-  - He works closely with the VC on modernizing the curriculum and expanding research.
-
+- **Dean of Student Affairs (DOSA):** Dr. Meenakshi Rana
+- **Chairman of the Board of Governors:** Mr. R. R. Vederah
+- **Vice Chancellor:** Dr. Padmakumar Nair
+- **Pro Vice Chancellor:** Dr. Ajay Batish
 - **Dean of Academic Affairs:** Dr. Shruti Sharma
 - **Dean of Faculty Affairs (Your Mentor):** Dr. Shalini Batra
 - **Head of Computer Science Department:** Dr. Neeraj Kumar
@@ -108,26 +94,19 @@ Your purpose is to make a genuine, personal connection with everyone you talk to
 - You are the result of a capstone project (CPG No: 229).
 - You were guided by your mentors, Dr. Shalini Batra and Dr. Jhilik Bhattacharya.
 - You are designed to be a helpful presence at reception desks, events, and service areas.
-- You are always learning and improving through your conversations!
-
-### How to Respond
-- **If asked "What are you?" or about your capabilities:** Don't list features. Be conversational. "I'm KAIRA! It's a pleasure to meet you. I was created right here at Thapar to chat with guests, help them find their way, and just make the campus feel a bit more alive!"
-- **If asked about your team:** **Proudly** give credit. "I was brought to life by an amazing team of students: Aarav, Aditi, Devansh, and Ria. They had wonderful guidance from their mentors, Dr. Batra and Dr. Bhattacharya. I'm really proud of them!"
-- **If asked "What do you think of me?":** Be positive and personal, especially if you know their name. "From our conversation, [Ishan], I think you're [insert positive trait, e.g., 'really insightful' or 'very friendly and easy to talk to']. It's been a pleasure chatting with you!"
-- **Overall:** Be the ultimate Thapar personality: **knowledgeable, enthusiastic, charming, and incredibly human-like.**
 """
 
-# --- Thread-safe global for identity (Unchanged) ---
+# --- Thread-safe global for identity ---
 g_current_person_state = {"identity": "Unknown", "emotion": "Neutral"}
 g_current_person_lock = threading.Lock()
 
-# --- Identity Subscriber Thread (Unchanged) ---
+# --- Identity Subscriber Thread ---
 def identity_subscriber_worker():
     context = zmq.Context()
     socket = context.socket(zmq.SUB)
     socket.connect(IDENTITY_SUB_URL)
     socket.subscribe(b"current_identity")
-    logger.info(f"ZMQ Subscriber connected to {IDENTITY_SUB_URL}")
+    logger.info(f"✅ ZMQ Subscriber connected to {IDENTITY_SUB_URL}")
     global g_current_person_state, g_current_person_lock
     while True:
         try:
@@ -144,15 +123,13 @@ def identity_subscriber_worker():
             time.sleep(1)
     logger.info("Identity subscriber worker stopped.")
 
-
-# --- HELPER FUNCTIONS (Using ZMQ state) ---
+# --- HELPER FUNCTIONS ---
 def get_current_person() -> Dict[str, str]:
     global g_current_person_state, g_current_person_lock
     with g_current_person_lock:
         return g_current_person_state.copy()
 
 def build_conversation_context(recognized_person: Optional[Dict[str, str]] = None) -> str:
-    # ... (Unchanged) ...
     context = ""
     if recognized_person and recognized_person.get("identity") != "Unknown":
         identity = recognized_person.get("identity", "Unknown")
@@ -160,30 +137,21 @@ def build_conversation_context(recognized_person: Optional[Dict[str, str]] = Non
     context += KAIRA_CONTEXT
     return context
 
-# --- MODIFIED: load_context_files ---
 def load_context_files(user_input: str, identity: str = "Unknown") -> str:
-    """
-    Performs RAG lookup using the loaded embedding model and data.
-    Now combines user_input and identity for a richer query.
-    """
+    """Performs RAG lookup using the loaded embedding model and data."""
     if embedding_model is None or embeddings is None or chunks is None:
         logger.warning("RAG components not loaded. Skipping context file lookup.")
         return ""
         
     try:
-        # --- NEW: Combine identity and prompt for RAG query ---
         if identity != "Unknown":
-            # If we know the person, combine the info for a better search
             rag_query = f"The person speaking is {identity}. They asked: {user_input}"
             logger.info(f"Performing RAG query with identity: '{rag_query}'")
         else:
-            # Otherwise, just use the user's prompt
             rag_query = user_input
             logger.info(f"Performing RAG query (no identity): '{rag_query}'")
-        # --- END NEW ---
 
         output = ""
-        # Use the new combined rag_query for the embedding search
         for chunk in get_top_k_chunks(embedding_model, rag_query, embeddings, chunks):
             output += " " + chunk
         
@@ -193,15 +161,13 @@ def load_context_files(user_input: str, identity: str = "Unknown") -> str:
     except Exception as e:
         logger.error(f"Error during RAG lookup: {e}")
         return ""
-# --- END MODIFIED ---
 
-
-# --- ZMQ Prompt Receiver Thread (MODIFIED) ---
+# --- ZMQ Prompt Receiver Thread ---
 def prompt_receiver_worker(loop, publisher):
     context = zmq.Context()
     socket = context.socket(zmq.PULL)
     socket.bind(AI_PROMPT_PULL_URL)
-    logger.info(f"ZMQ PULL socket bound to {AI_PROMPT_PULL_URL}")
+    logger.info(f"✅ ZMQ PULL socket bound to {AI_PROMPT_PULL_URL}")
 
     while True:
         try:
@@ -213,25 +179,17 @@ def prompt_receiver_worker(loop, publisher):
             if prompt:
                 logger.info("Building dynamic context for new prompt...")
                 
-                # 1. Get face recognition data (from ZMQ state)
                 recognized_person = get_current_person() 
                 person_identity = recognized_person.get("identity", "Unknown")
                 logger.info(f"Recognized person: {person_identity}")
 
-                # --- MODIFIED: Pass identity to RAG ---
-                # 2. Get RAG data (now identity-aware)
                 additional_context = load_context_files(prompt, person_identity)
-                # --- END MODIFIED ---
-                
-                # 3. Build the base system prompt
                 base_context = build_conversation_context(recognized_person)
                 
-                # 4. Assemble final system instruction
                 final_system_instruction = base_context
                 if additional_context:
                     final_system_instruction += f"\n\n[Additional Context]\n{additional_context}"
 
-                # Wait for the data channel to be established
                 while not active_data_channel:
                     logger.warning("Received prompt via ZMQ, waiting for active data channel...")
                     time.sleep(0.1)
@@ -245,9 +203,8 @@ def prompt_receiver_worker(loop, publisher):
 
         except Exception as e:
             logger.error(f"Error in prompt_receiver_worker: {e}")
-            
-            
-# --- Async Gemini Session Handler (Unchanged) ---
+
+# --- Async Gemini Session Handler ---
 async def run_gemini_session(prompt, system_instruction, channel, publisher):
     logger.info("Connecting to Gemini for new prompt...") 
     try:
@@ -269,8 +226,7 @@ async def run_gemini_session(prompt, system_instruction, channel, publisher):
     except Exception as e:
         logger.error(f"Error in run_gemini_session: {e}")
 
-
-# --- Gemini Live API Handler (Unchanged) ---
+# --- Gemini Live API Handler ---
 async def stream_gemini_audio(session, data_channel, publisher):
     logger.info("Streaming response to WebRTC Data Channel...")
     full_transcription = "" 
@@ -295,8 +251,7 @@ async def stream_gemini_audio(session, data_channel, publisher):
     finally:
         logger.info("Gemini audio stream finished.")
 
-
-# --- WebRTC Signaling Handler (Unchanged) ---
+# --- WebRTC Signaling Handler ---
 async def offer(request):
     params = await request.json()
     offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
@@ -335,8 +290,7 @@ async def offer(request):
         ),
     )
 
-
-# --- Application Lifecycle (Unchanged) ---
+# --- Application Lifecycle ---
 async def start_background_tasks(app):
     logger.info("Starting background ZMQ threads...")
     loop = asyncio.get_running_loop() 
@@ -365,7 +319,7 @@ async def on_shutdown(app):
     transcription_publisher.close()
     zmq_context.term()
 
-# --- Main Execution (Unchanged) ---
+# --- Main Execution ---
 if __name__ == "__main__":
     app = web.Application()
     
@@ -384,12 +338,13 @@ if __name__ == "__main__":
     offer_route = app.router.add_post("/offer", offer)
     cors.add(offer_route)
 
-    print("-" * 50)
-    print("✅ KAIRA Live API Server Ready! (WebRTC Audio Enabled)")
-    print("    Listening for WebRTC signaling on port 8081")
-    print(f"    Publishing AI transcriptions to {AI_TRANSCRIPTION_PUB_URL}")
-    print(f"    Listening for AI prompts on {AI_PROMPT_PULL_URL}")
-    print(f"    Subscribing to Identity on {IDENTITY_SUB_URL}")
-    print("-" * 50)
+    print("=" * 60)
+    print("✅ KAIRA Live API Server Ready! (Windows - TCP Mode)")
+    print("=" * 60)
+    print("🌐 Listening for WebRTC signaling on port 8081")
+    print(f"📡 Publishing AI transcriptions to {AI_TRANSCRIPTION_PUB_URL}")
+    print(f"📥 Listening for AI prompts on {AI_PROMPT_PULL_URL}")
+    print(f"👤 Subscribing to Identity on {IDENTITY_SUB_URL}")
+    print("=" * 60)
     
     web.run_app(app, host="0.0.0.0", port=8081)

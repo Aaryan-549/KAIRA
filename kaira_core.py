@@ -14,8 +14,8 @@ logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(level
 logger = logging.getLogger(__name__)
 
 # --- ZMQ URLs (Unchanged) ---
-AI_PROMPT_PUSH_URL = "ipc:///tmp/ai_prompt_stream"
-AI_TRANSCRIPTION_SUB_URL = "ipc:///tmp/ai_transcription_stream"
+AI_PROMPT_PUSH_URL = "tcp://127.0.0.1:5557"
+AI_TRANSCRIPTION_SUB_URL = "tcp://127.0.0.1:5556"
 
 class KAIRACore:
     def __init__(self):

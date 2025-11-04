@@ -6,3 +6,4 @@ serve_camera.py (requires 2 cameras to be attached)
 camera_recv.py
 face_recognition_service.py
 main.py
+test

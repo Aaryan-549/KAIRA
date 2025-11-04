@@ -178,3 +178,12 @@ logs/
 *.dll
 *.dylib
 *.so.*
+
+__pycache__/
+*.pyc
+.venv
+.env
+models/
+*.gguf
+model/
+*.log

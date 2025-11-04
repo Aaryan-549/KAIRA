@@ -69,11 +69,12 @@ class KAIRAUI:
         self.is_final_sentence = core_state['is_final_sentence']
         self.is_kaira_speaking = core_state['is_kaira_speaking']
         self.last_sentence_time = core_state['last_sentence_time']
-        
+
         if self.listening_state == 'WAITING':
-             pygame.display.set_caption("KAIRA (Press Spacebar to Talk)")
+            # Show wake-word guidance; spacebar remains a fallback if wakeword isn't available
+            pygame.display.set_caption("KAIRA (Say 'Hey Kaira' or press Spacebar to talk)")
         else:
-             pygame.display.set_caption("KAIRA (Listening...)")
+            pygame.display.set_caption("KAIRA (Listening...)")
 
         # Mouth scale (always reacts to sound)
         target = 1.0 + self.normalized_amplitude * 0.5
@@ -248,7 +249,7 @@ class KAIRAUI:
         print("🤖 KAIRA - STT & Animation Demo (Tap-to-Talk)")
         print("=" * 70)
         print("\n🎮 CONTROLS:")
-        print("  PRESS Spacebar to talk.")
+        print("  SAY 'Hey Kaira' to talk (or press Spacebar as a fallback)")
         print("  ESC    → Exit")
         print("=" * 70 + "\n")
         # --- END NEW ---

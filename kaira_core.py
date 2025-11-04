@@ -8,6 +8,7 @@ import json
 import queue
 from stt_processor import STTProcessor
 from webrtc_client import WebRTCClient 
+from wakeword import WakeWordDetector
 
 # --- Setup Logger (Unchanged) ---
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
@@ -65,6 +66,11 @@ class KAIRACore:
             daemon=True
         )
         self.webrtc_client = WebRTCClient(self.audio_playback_queue)
+        # Wake-word detector (optional). If unavailable, UI falls back to spacebar.
+        try:
+            self.wake_detector = WakeWordDetector(on_wake=self._on_wake_detected)
+        except Exception:
+            self.wake_detector = None
         
         print("KAIRA Core initialized.")
 
@@ -171,6 +177,16 @@ class KAIRACore:
         self.stop_recording()
         # --- END NEW ---
 
+    # --- Wakeword callback -------------------------------------------------
+    def _on_wake_detected(self):
+        """Called by the wakeword detector thread when the hotword is heard.
+        It triggers start_recording() (same behavior as pressing Spacebar).
+        """
+        logger.info("Wakeword callback invoked - starting recording")
+        # Delegate to start_recording which contains guard clauses
+        self.start_recording()
+    # -----------------------------------------------------------------------
+
     # --- Spacebar Control Methods (MODIFIED) ---
     def start_recording(self):
         """
@@ -222,7 +238,15 @@ class KAIRACore:
         self.audio_playback_thread.start()
         self.webrtc_client.start()
         self.start_audio_input_stream()
-        print("🚀 KAIRA Core is running (waiting for spacebar).")
+        # Start wakeword detector if available
+        try:
+            if hasattr(self, 'wake_detector') and self.wake_detector and self.wake_detector.available():
+                self.wake_detector.start()
+                print("🚀 KAIRA Core is running (wake-word active). Say the hotword to speak.")
+            else:
+                print("🚀 KAIRA Core is running (waiting for spacebar).")
+        except Exception:
+            print("🚀 KAIRA Core is running (waiting for spacebar).")
 
     def stop(self):
         """Stop all core services."""
@@ -245,6 +269,13 @@ class KAIRACore:
         if self.input_stream:
             self.input_stream.stop_stream()
             self.input_stream.close()
+
+        # Stop wakeword detector if running
+        try:
+            if hasattr(self, 'wake_detector') and self.wake_detector:
+                self.wake_detector.stop()
+        except Exception:
+            pass
         
         if self.p_audio:
             self.p_audio.terminate()

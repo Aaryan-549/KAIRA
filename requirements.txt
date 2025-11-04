@@ -9,7 +9,6 @@ pygame
 pyaudio
 sentence-transformers
 torch
-llama-cpp-python
 google-genai
 fastapi
 uvicorn
@@ -17,3 +16,4 @@ requests
 python-dotenv
 RealtimeSTT
 dlib
+PyPDF2

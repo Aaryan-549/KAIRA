@@ -1,5 +1,3 @@
-# kaira_ui.py
-
 import pygame
 import numpy as np
 import threading
@@ -247,10 +245,10 @@ class KAIRAUI:
         
         # --- NEW: Updated print instructions ---
         print("=" * 70)
-        print("🤖 KAIRA - STT & Animation Demo (Press-to-Talk)")
+        print("🤖 KAIRA - STT & Animation Demo (Tap-to-Talk)")
         print("=" * 70)
         print("\n🎮 CONTROLS:")
-        print("  HOLD Spacebar to talk.")
+        print("  PRESS Spacebar to talk.")
         print("  ESC    → Exit")
         print("=" * 70 + "\n")
         # --- END NEW ---
@@ -259,7 +257,7 @@ class KAIRAUI:
         while running:
             dt = self.clock.tick(60) / 1000.0
             
-            # --- NEW: Key Event Handling ---
+            # --- MODIFIED: Key Event Handling ---
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
@@ -267,13 +265,14 @@ class KAIRAUI:
                     if event.key == pygame.K_ESCAPE:
                         running = False
                     if event.key == pygame.K_SPACE:
-                        # Call start_recording, but only if not already recording
-                        if not self.core.is_recording:
-                            self.core.start_recording()
-                elif event.type == pygame.KEYUP:
-                    if event.key == pygame.K_SPACE:
-                        self.core.stop_recording()
-            # --- END NEW ---
+                        # Only call start_recording.
+                        # We will no longer check if it's already recording,
+                        # the core will handle that.
+                        self.core.start_recording()
+                
+                # --- REMOVED: KEYUP handler for spacebar ---
+                
+            # --- END MODIFIED ---
             
             self.update_animations(dt)
             self.draw_face()

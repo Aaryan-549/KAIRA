@@ -40,7 +40,8 @@ class KAIRACore:
         # --- STT Processor (Unchanged) ---
         self.stt_processor = STTProcessor(
             on_realtime_text=self._on_stt_realtime,
-            on_full_sentence_text=self._on_stt_full_sentence
+            on_full_sentence_text=self._on_stt_full_sentence,
+            on_wakeword_detected=self._on_wakeword_detected
         )
         
         # --- ZMQ Sockets (Unchanged) ---
@@ -134,6 +135,14 @@ class KAIRACore:
             
 
     # --- STT Callbacks (MODIFIED) ---
+    def _on_wakeword_detected(self, word):
+        """Triggered when RealtimeSTT detects 'Hey Kaira'"""
+        logger.info(f"Wake word detected: {word}")
+        with self.state_lock:
+            if not self.is_recording and not self.state['is_kaira_speaking']:
+                logger.info("🎙️ Wake word recognized — activating listening mode...")
+                self.start_recording()
+
     
     def _on_stt_realtime(self, text):
         """(Unchanged)"""

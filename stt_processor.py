@@ -23,7 +23,7 @@ class STTProcessor:
     # --- RECORDER CONFIG MODIFIED ---
     recorder_config = {
         'spinner': False,
-        'use_microphone': False, # <-- ROLLED BACK
+        'use_microphone': True, # <-- Mic for wake word
         'model': 'small',
         'language': 'en',
         'silero_sensitivity': 0.5,
@@ -34,16 +34,21 @@ class STTProcessor:
         'enable_realtime_transcription': True,
         'realtime_processing_pause': 0,
         'realtime_model_type': 'tiny.en',
-        # --- Wake Word Config REMOVED ---
+        # --- Wake Word Config ---
+        'enable_wakeword_detection': True,
+        'wakeword_model': 'hey_kaira',
+        'wakeword_sensitivity': 0.6,
     }
 
-    def __init__(self, on_realtime_text, on_full_sentence_text): # <-- Removed wakeword callback
+    def __init__(self, on_realtime_text, on_full_sentence_text, on_wakeword_detected=None): # <-- wakeword callback
         self.on_realtime_text = on_realtime_text
         self.on_full_sentence_text = on_full_sentence_text
+        self.on_wakeword_detected= on_wakeword_detected
         
         # --- Callbacks MODIFIED ---
         self.recorder_config['on_realtime_transcription_stabilized'] = self._realtime_callback
-        # --- Removed wakeword callback ---
+        # --- wakeword callback ---
+        self.recorder_config['on_wakeword_detected'] = self._wakeword_callback
         
         logging.info("Initializing RealtimeSTT (manual audio feed)...")
         self.recorder = AudioToTextRecorder(**self.recorder_config)
@@ -53,6 +58,11 @@ class STTProcessor:
         self.processing_thread = None
 
     # --- wakeword_callback REMOVED ---
+    def _wakeword_callback(self, detected_word):
+        """Wake word callback"""
+        logging.info(f"Wake word detected: {detected_word}")
+        if self.on_wakeword_detected:
+            self.on_wakeword_detected(detected_word)
 
     def _realtime_callback(self, text):
         """Internal callback for RealtimeSTT (Unchanged)"""

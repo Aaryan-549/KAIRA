@@ -443,14 +443,23 @@ def display_framed_photo_with_button(framed_photo_path: str, duration: int = 5):
 def display_qr_code_with_button(qr_path):
     pygame.init()
     qr_img = pygame.image.load(qr_path)
-    qr_w, qr_h = qr_img.get_size()
-    win_w = max(qr_w, 500)
-    win_h = qr_h + 150
-    screen = pygame.display.set_mode((win_w, win_h))
+    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN)
     pygame.display.set_caption("QR Code")
     btn_w, btn_h = 200, 60
-    btn_rect = pygame.Rect((win_w - btn_w)//2, qr_h + 40, btn_w, btn_h)
+    btn_rect = pygame.Rect((DISPLAY_WIDTH - btn_w) // 2, DISPLAY_HEIGHT - 100, btn_w, btn_h)
     font = pygame.font.Font(None, 44)
+
+    if os.path.exists(BACKGROUND_IMAGE_PATH):
+        bg_img = pygame.image.load(BACKGROUND_IMAGE_PATH)
+        bg_img = pygame.transform.scale(bg_img, (DISPLAY_WIDTH, DISPLAY_HEIGHT))
+    else:
+        bg_img = create_gradient_surface(DISPLAY_WIDTH, DISPLAY_HEIGHT, (15, 23, 42), (25, 40, 70))
+
+    # QR code size and position centered
+    qr_w, qr_h = qr_img.get_size()
+    qr_x = (DISPLAY_WIDTH - qr_w) // 2
+    qr_y = (DISPLAY_HEIGHT - qr_h) // 2 - 50  # slight upward shift
+
     while True:
         hover = btn_rect.collidepoint(pygame.mouse.get_pos())
         for ev in pygame.event.get():
@@ -459,8 +468,8 @@ def display_qr_code_with_button(qr_path):
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                 if btn_rect.collidepoint(pygame.mouse.get_pos()):
                     return
-        screen.fill((255, 255, 255))
-        screen.blit(qr_img, ((win_w - qr_w)//2, 20))
+        screen.blit(bg_img, (0, 0))
+        screen.blit(qr_img, (qr_x, qr_y))
         draw_button(screen, btn_rect, "DONE", font, hover)
         pygame.display.flip()
 

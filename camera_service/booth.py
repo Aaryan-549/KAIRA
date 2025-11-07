@@ -80,9 +80,9 @@ def draw_button(screen, rect, text, font, is_hover, is_disabled=False, is_presse
     gradient_surf = pygame.Surface(rect.size, pygame.SRCALPHA)
     for y in range(rect.height):
         ratio = y / rect.height
-        r = int(start_color[0] * (1 - ratio) + end_color[0] * ratio)
-        g = int(start_color[1] * (1 - ratio) + end_color[1] * ratio)
-        b = int(start_color[2] * (1 - ratio) + end_color[2] * ratio)
+        r = int(end_color[0] * (1 - ratio) + start_color[0] * ratio)
+        g = int(end_color[1] * (1 - ratio) + start_color[1] * ratio)
+        b = int(end_color[2] * (1 - ratio) + start_color[2] * ratio)
         pygame.draw.line(gradient_surf, (r, g, b), (0, y), (rect.width, y))
     screen.blit(gradient_surf, button_rect)
 
@@ -394,59 +394,227 @@ def resize_frame_letterbox(frame, target_w, target_h):
     return canvas
 
 
-# ---------- Older Home Screen with Gradient and Camera Icon ----------
-def show_intro_screen():
+# ---------- Placeholder Icon Helpers ----------
+def draw_placeholder_gear(surface, cx, cy, size, color):
+    """Draw a simple gear icon."""
+    pygame.draw.circle(surface, color, (cx, cy), size // 2, 2)
+    pygame.draw.circle(surface, color, (cx, cy), size // 4, 2)
+    for angle in range(0, 360, 45):
+        rad = angle * 3.14159 / 180
+        x = cx + int(size * 0.6 * pygame.math.Vector2(1, 0).rotate(angle).x)
+        y = cy + int(size * 0.6 * pygame.math.Vector2(1, 0).rotate(angle).y)
+        pygame.draw.circle(surface, color, (x, y), 5, 1)
+
+
+def draw_placeholder_plus(surface, cx, cy, size, color):
+    """Draw a simple plus icon."""
+    pygame.draw.line(surface, color, (cx, cy - size // 2), (cx, cy + size // 2), 4)
+    pygame.draw.line(surface, color, (cx - size // 2, cy), (cx + size // 2, cy), 4)
+
+def draw_placeholder_star(surface, cx, cy, size, color):
+    """Draw a simple 5-pointed star icon."""
+    points = []
+    for i in range(10):
+        angle = i * 36 * 3.14159 / 180
+        if i % 2 == 0:
+            r = size // 2
+        else:
+            r = size // 3
+        x = cx + int(r * pygame.math.Vector2(1, 0).rotate(i * 36).x)
+        y = cy + int(r * pygame.math.Vector2(1, 0).rotate(i * 36).y)
+        points.append((x, y))
+    pygame.draw.polygon(surface, color, points, 2)
+
+
+def draw_placeholder_sparkle(surface, cx, cy, size, color):
+    """Draw a simple sparkle/star icon."""
+    points = []
+    for i in range(8):
+        angle = i * 45 * 3.14159 / 180
+        if i % 2 == 0:
+            r = size // 2
+        else:
+            r = size // 3
+        x = cx + int(r * pygame.math.Vector2(1, 0).rotate(i * 45).x)
+        y = cy + int(r * pygame.math.Vector2(1, 0).rotate(i * 45).y)
+        points.append((x, y))
+    pygame.draw.polygon(surface, color, points, 2)
+
+# ---------- Improved Home Screen with Circular Buttons ----------
+# ---------- Improved Home Screen with Circular Buttons (Center + Rectangles) ----------
+# ---------- Improved Home Screen with Camera Icon + 4 Corner Rectangles ----------
+# ---------- Improved Home Screen with Circular Camera + 4 Corner Rectangles ----------
+def show_intro_screen(camera_icon_path, flow_links=None):
+    """
+    Show photo booth home screen with centered circular camera button and 4 rectangular utility buttons at corners.
+    - camera_icon_path: file path of the camera icon PNG.
+    - flow_links: dict of {index: function} where index 0 to 3 correspond to utilities.
+      If None, defaults to camera utility linked, others None.
+    """
+
     pygame.init()
     flags = pygame.FULLSCREEN if FULLSCREEN_MODE else 0
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
     pygame.display.set_caption("Photo Booth")
     clock = pygame.time.Clock()
 
-    # Increase gradient color gap for clearer visible effect
-    top_color = (0, 50, 130)      # Brighter blue top
-    bottom_color = (0, 0, 40)     # Darker blue bottom
+    # Gradient background
+    top_color = (0, 50, 130)
+    bottom_color = (0, 0, 40)
     bg_grad = create_gradient_surface(DISPLAY_WIDTH, DISPLAY_HEIGHT, top_color, bottom_color)
-
-    camera_icon_size = 200
-    camera_icon_rect = pygame.Rect(
-        (DISPLAY_WIDTH - camera_icon_size) // 2,
-        (DISPLAY_HEIGHT - camera_icon_size) // 2 - 100,
-        camera_icon_size,
-        camera_icon_size
-    )
 
     font_title = pygame.font.Font(None, 120)
     font_sub = pygame.font.Font(None, 48)
+    font_label = pygame.font.Font(None, 32)
+
+    # Load and enhance camera icon
+    camera_icon = pygame.image.load(camera_icon_path).convert_alpha()
+    camera_icon_size = 160
+    camera_icon = pygame.transform.smoothscale(camera_icon, (camera_icon_size, camera_icon_size))
+
+    # Center position for camera circle
+    center_x = DISPLAY_WIDTH // 2
+    center_y = DISPLAY_HEIGHT // 2
+    camera_radius = 120
+
+    # Rectangle utility buttons configuration
+    rect_width = 160
+    rect_height = 160
+    offset_x = 380  # Horizontal distance from center
+    offset_y = 300  # Vertical distance from center
+
+    # Intuitive color palette for each utility
+    # Index 0: Top-Left (Warm Coral - energy, action)
+    # Index 1: Top-Right (Mint Green - growth, health)
+    # Index 2: Bottom-Left (Soft Purple - creativity, balance)
+    # Index 3: Bottom-Right (Bright Yellow - optimism, warmth)
+    colors = [
+        {"default": (255, 140, 120), "hover": (255, 170, 150), "label": "About\nthe Team", "pos": (center_x - offset_x, center_y - offset_y)},  # Top-Left
+        {"default": (100, 220, 180), "hover": (150, 240, 200), "label": "About\nThapar", "pos": (center_x + offset_x, center_y - offset_y)},  # Top-Right
+        {"default": (180, 140, 220), "hover": (200, 160, 240), "label": "About\nSaturnalia", "pos": (center_x - offset_x, center_y + offset_y)},  # Bottom-Left
+        {"default": (255, 200, 100), "hover": (255, 220, 150), "label": "About\nKAIRA", "pos": (center_x + offset_x, center_y + offset_y)},  # Bottom-Right
+    ]
+
+    # Create rectangle rects
+    rects = []
+    for color_info in colors:
+        pos_x, pos_y = color_info["pos"]
+        rect = pygame.Rect(pos_x - rect_width // 2, pos_y - rect_height // 2, rect_width, rect_height)
+        rects.append(rect)
+
+    # Default flow links
+    if flow_links is None:
+        flow_links = {0: 'camera', 1: None, 2: None, 3: None}
 
     while True:
         clock.tick(60)
-        hover = camera_icon_rect.collidepoint(pygame.mouse.get_pos())
+        mouse_pos = pygame.mouse.get_pos()
 
+        # Check if mouse is hovering over center circle
+        dist_to_center = ((mouse_pos[0] - center_x) ** 2 + (mouse_pos[1] - center_y) ** 2) ** 0.5
+        camera_hover = dist_to_center <= camera_radius
+
+        # Event handling
         for ev in pygame.event.get():
             if ev.type == pygame.QUIT:
                 return False
             if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
-                if camera_icon_rect.collidepoint(pygame.mouse.get_pos()):
-                    return True
+                # Check camera circle click
+                if camera_hover:
+                    linked_flow = flow_links.get(0)
+                    if linked_flow == 'camera':
+                        return 'camera'
+                    elif callable(linked_flow):
+                        return linked_flow()
+                
+                # Check rectangle clicks
+                for idx, rect in enumerate(rects):
+                    if rect.collidepoint(mouse_pos):
+                        linked_flow = flow_links.get(idx + 1)
+                        if callable(linked_flow):
+                            return linked_flow()
+                        else:
+                            print(f"Clicked utility {idx + 1}, no linked function assigned.")
 
-        screen.blit(bg_grad, (0, 0))  # Draw gradient background
+        # Draw background
+        screen.blit(bg_grad, (0, 0))
 
+        # Draw title
         title = font_title.render("Photo Booth", True, (255, 255, 255))
-        screen.blit(title, title.get_rect(center=(DISPLAY_WIDTH // 2, 100)))
+        screen.blit(title, title.get_rect(center=(DISPLAY_WIDTH // 2, 80)))
 
-        sub = font_sub.render("Tap the camera to start", True, (200, 200, 220))
-        screen.blit(sub, sub.get_rect(center=(DISPLAY_WIDTH // 2, 800)))
+        # Draw subtitle
+        sub = font_sub.render("Tap to start", True, (200, 200, 220))
+        screen.blit(sub, sub.get_rect(center=(DISPLAY_WIDTH // 2, DISPLAY_HEIGHT - 80)))
 
-        # Camera icon: outer circle with hover effect
-        if hover:
-            pygame.draw.circle(screen, (100, 200, 255), camera_icon_rect.center, camera_icon_size // 2, 4)
-        else:
-            pygame.draw.circle(screen, (100, 150, 255), camera_icon_rect.center, camera_icon_size // 2, 3)
+        # Draw 4 utility rectangles at corners
+        for idx, rect in enumerate(rects):
+            is_hover = rect.collidepoint(mouse_pos)
 
-        # Inner circle of camera icon
-        pygame.draw.circle(screen, (100, 150, 255), camera_icon_rect.center, camera_icon_size // 4, 2)
+            # Select color based on hover state
+            color = colors[idx]["hover"] if is_hover else colors[idx]["default"]
+            border_color = (200, 255, 220) if is_hover else (150, 200, 200)
+            border_width = 5 if is_hover else 3
+
+            # Draw shadow effect
+            shadow_rect = rect.copy()
+            shadow_rect.y += 5
+            pygame.draw.rect(screen, (0, 0, 0, 100), shadow_rect, border_radius=20)
+
+            # Draw rectangle with rounded corners
+            pygame.draw.rect(screen, color, rect, border_radius=20)
+            pygame.draw.rect(screen, border_color, rect, border_width, border_radius=20)
+
+            # Draw placeholder icon
+            cx, cy = rect.center
+            if idx == 0:
+                # Utility 1 (Top-Left): Gear icon
+                draw_placeholder_gear(screen, cx, cy - 35, 40, (255, 255, 255))
+            elif idx == 1:
+                # Utility 2 (Top-Right): Plus icon
+                draw_placeholder_plus(screen, cx, cy - 35, 40, (255, 255, 255))
+            elif idx == 2:
+                # Utility 3 (Bottom-Left): Sparkle icon
+                draw_placeholder_sparkle(screen, cx, cy - 35, 40, (255, 255, 255))
+            elif idx == 3:
+                # Utility 4 (Bottom-Right): Star icon
+                draw_placeholder_star(screen, cx, cy - 35, 40, (255, 255, 255))
+
+            # Label below icon - multi-line text
+            label_lines = colors[idx]["label"].split('\n')
+            label_y_offset = cy + 10
+            for line_idx, line in enumerate(label_lines):
+                label = font_label.render(line, True, (220, 220, 220))
+                label_rect = label.get_rect(center=(cx, label_y_offset + line_idx * 28))
+                screen.blit(label, label_rect)
+
+        # Draw enhanced centered circular camera button
+        # Outer glow circle (largest)
+        pygame.draw.circle(screen, (100, 200, 255), (center_x, center_y), camera_radius + 15, 3)
+        
+        # Medium circle border
+        pygame.draw.circle(screen, (150, 220, 255), (center_x, center_y), camera_radius + 5, 2)
+        
+        # Main circle background (bright cyan)
+        circle_color = (150, 220, 255) if camera_hover else (100, 200, 255)
+        pygame.draw.circle(screen, circle_color, (center_x, center_y), camera_radius, 0)
+        
+        # Inner circle border
+        pygame.draw.circle(screen, (200, 240, 255), (center_x, center_y), camera_radius, 4)
+
+        # Draw the camera icon centered in the circle
+        camera_icon_rect = camera_icon.get_rect(center=(center_x, center_y))
+        screen.blit(camera_icon, camera_icon_rect)
+        
+        # Add a subtle inner glow
+        glow_surf = pygame.Surface((camera_icon_size + 40, camera_icon_size + 40), pygame.SRCALPHA)
+        pygame.draw.circle(glow_surf, (200, 240, 255, 60), (camera_icon_size // 2 + 20, camera_icon_size // 2 + 20), camera_radius - 10)
+        screen.blit(glow_surf, (center_x - camera_icon_size // 2 - 20, center_y - camera_icon_size // 2 - 20))
 
         pygame.display.flip()
+
+
+
 
 
 # ---------- Show Photo Booth Screen ----------
@@ -657,14 +825,16 @@ def main():
     print(f"Display resolution: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT} (fullscreen={FULLSCREEN_MODE})")
     pygame.init()
     threading.Thread(target=initialise_camera_background, daemon=True).start()
+    camera_icon_path = "camera_icon.png"  # Path to your camera icon image
     while True:
-        if show_intro_screen():
+        result = show_intro_screen(camera_icon_path=camera_icon_path)
+        if result == 'camera':
             if show_photo_booth_screen():
                 live_video_capture_and_workflow()
                 print("Returning to intro screen…")
             else:
                 break
-        else:
+        elif result is False:
             break
     if GLOBAL_CAMERA is not None:
         GLOBAL_CAMERA.release()
@@ -674,3 +844,10 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+
+#saturnalia
+#thapar
+#about the team
+#about KAIRA

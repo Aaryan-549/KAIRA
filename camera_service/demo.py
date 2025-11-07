@@ -175,48 +175,32 @@ def detect_red_banner(frame_img: Image.Image):
 
 # ---------- Compose photo ----------
 def compose_photo_with_frame(counter, photo_path, frame_path=FRAME_IMAGE_PATH, output_folder="framed_photos", typed_signature=TYPED_SIGNATURE_TEXT):
+    """Compose photo inside frame WITHOUT signature first - signature added later"""
     os.makedirs(output_folder, exist_ok=True)
     out_path = os.path.join(output_folder, f"{counter}_framed.png")
+    
     frame_img = Image.open(frame_path).convert("RGBA")
     photo_img = Image.open(photo_path).convert("RGBA")
-    alpha = np.array(frame_img)[...,3]
+    
+    # Get aperture bounds from frame transparency
+    alpha = np.array(frame_img)[..., 3]
     y_idx, x_idx = np.where(alpha == 0)
     x1, y1, x2, y2 = np.min(x_idx), np.min(y_idx), np.max(x_idx), np.max(y_idx)
     aperture_w, aperture_h = x2 - x1, y2 - y1
-    photo_resized = ImageOps.fit(photo_img, (aperture_w, aperture_h), method=Image.LANCZOS, centering = (0.5, 0.5))
-    canvas = Image.new("RGBA", frame_img.size, (0,0,0,0))
-    canvas.paste(photo_resized, (x1,y1))
+    
+    # Resize photo to fit aperture
+    photo_resized = ImageOps.fit(photo_img, (aperture_w, aperture_h), method=Image.LANCZOS, centering=(0.5, 0.5))
+    
+    # Create canvas and paste photo at aperture location
+    canvas = Image.new("RGBA", frame_img.size, (0, 0, 0, 0))
+    canvas.paste(photo_resized, (x1, y1))
+    
+    # Composite frame on top
     canvas = Image.alpha_composite(canvas, frame_img)
-    if typed_signature:
-        bx1, by1, bx2, by2 = detect_red_banner(frame_img)
-        banner_h = by2 - by1
-        font_size = int(banner_h * TYPED_SIGNATURE_RELATIVE_HEIGHT)
-        font_obj = None
-        for candidate in CASUAL_FONT_CANDIDATES:
-            try:
-                font_obj = ImageFont.truetype(candidate, font_size)
-                break
-            except:
-                continue
-        if font_obj is None:
-            font_obj = ImageFont.load_default()
-        draw = ImageDraw.Draw(canvas)
-        if hasattr(draw, "textbbox"):
-            bbox = draw.textbbox((0,0), typed_signature, font=font_obj)
-            text_w = bbox[2]-bbox[0]
-            text_h = bbox[3]-bbox[1]
-        else:
-            text_w, text_h = font_obj.getsize(typed_signature)
-        text_x = bx1 + (bx2 - bx1 - text_w)//2
-        text_y = by1 + (banner_h - text_h)//2
-        shadow_offset = int(font_size*0.05)
-        draw.text((text_x+shadow_offset,text_y+shadow_offset), typed_signature, fill=(0,0,0), font=font_obj)
-        draw.text((text_x,text_y), typed_signature, fill=TYPED_SIGNATURE_COLOUR, font=font_obj)
+    
     canvas.save(out_path)
     print(f"Framed photo saved as {out_path}")
     return out_path
-
-
 
 # ---------- Strip white from signature ----------
 def strip_white_pixels(pil_sig: Image.Image):
@@ -232,21 +216,59 @@ def strip_white_pixels(pil_sig: Image.Image):
 
 # ---------- Paste signature ----------
 def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_folder="signed_photos"):
+    """Paste signature on BOTTOM-RIGHT of the PHOTO portion (inside frame)"""
     os.makedirs(output_folder, exist_ok=True)
-    frame = Image.open(framed_photo_path).convert("RGBA")
+    
+    # Load the framed photo
+    framed = Image.open(framed_photo_path).convert("RGBA")
+    
+    # Get frame alpha to find aperture bounds
+    frame_alpha = np.array(framed)[..., 3]
+    y_idx, x_idx = np.where(frame_alpha == 0)
+    
+    if len(x_idx) == 0 or len(y_idx) == 0:
+        print("Error: Could not detect frame aperture")
+        return framed_photo_path
+    
+    x1, y1, x2, y2 = np.min(x_idx), np.min(y_idx), np.max(x_idx), np.max(y_idx)
+    aperture_w, aperture_h = x2 - x1, y2 - y1
+    
+    print(f"Aperture detected: ({x1}, {y1}) to ({x2}, {y2}), size: {aperture_w}x{aperture_h}")
+    
+    # Clean signature image (make white strokes instead of black)
     sig_clean = strip_white_pixels(signature_img)
-    banner_x1, banner_y1, banner_x2, banner_y2 = detect_red_banner(frame)
-    banner_w = banner_x2 - banner_x1
-    banner_h = banner_y2 - banner_y1
-    target_h = int(banner_h * 0.6)
-    aspect = sig_clean.width / sig_clean.height
-    target_w = int(target_h * aspect)
-    sig_resized = sig_clean.resize((target_w, target_h), Image.LANCZOS)
-    pos_x = banner_x1 + (banner_w - target_w)//2
-    pos_y = banner_y1 + (banner_h - target_h)//2
-    frame.paste(sig_resized, (pos_x, pos_y), sig_resized)
+    
+    # Convert signature black strokes to white
+    sig_array = np.array(sig_clean)
+    # Find dark pixels (black strokes)
+    dark_mask = (sig_array[..., 0] < 100) & (sig_array[..., 1] < 100) & (sig_array[..., 2] < 100) & (sig_array[..., 3] > 50)
+    # Make them white
+    sig_array[dark_mask, 0] = 255
+    sig_array[dark_mask, 1] = 255
+    sig_array[dark_mask, 2] = 255
+    sig_white = Image.fromarray(sig_array, "RGBA")
+    
+    # Resize signature (~15% of aperture height)
+    sig_height = int(aperture_h * 0.15)
+    sig_aspect = sig_white.width / sig_white.height
+    sig_width = int(sig_height * sig_aspect)
+    sig_resized = sig_white.resize((sig_width, sig_height), Image.LANCZOS)
+    
+    print(f"Signature resized to: {sig_width}x{sig_height}")
+    
+    # Calculate position: bottom-right of aperture with margin
+    margin = int(sig_height * 0.5)
+    sig_x = x1 + aperture_w - sig_width - margin
+    sig_y = y1 + aperture_h - sig_height - margin
+    
+    print(f"Signature position: ({sig_x}, {sig_y})")
+    
+    # Paste signature directly on framed image at calculated position
+    framed.paste(sig_resized, (sig_x, sig_y), sig_resized)
+    
+    # Save result
     out_path = os.path.join(output_folder, f"{counter}_signed.png")
-    frame.save(out_path)
+    framed.save(out_path)
     print(f"Signed photo saved as {out_path}")
     return out_path
 

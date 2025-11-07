@@ -47,6 +47,11 @@ class KAIRAUI:
         self.normalized_amplitude = 0.0
         self.listening_state = 'WAITING'
 
+        # --- Add a microphone button ---
+        self.mic_button_rect = pygame.Rect(self.screen_width - 150, self.screen_height - 150, 100, 50)
+        self.mic_button_color = (0, 208, 255)  # Bright blue
+        self.mic_button_text = pygame.font.SysFont("Arial", 20).render("Mic", True, (255, 255, 255))
+
         print("KAIRA UI initialized.")
 
     def update_animations(self, dt):
@@ -240,6 +245,18 @@ class KAIRAUI:
             )
             self.screen.blit(line_surf, line_rect)
 
+    def draw_mic_button(self):
+        """Draw the microphone button on the screen."""
+        pygame.draw.rect(self.screen, self.mic_button_color, self.mic_button_rect, border_radius=10)
+        text_rect = self.mic_button_text.get_rect(center=self.mic_button_rect.center)
+        self.screen.blit(self.mic_button_text, text_rect)
+
+    def handle_mic_button_click(self, event):
+        """Handle click events for the microphone button."""
+        if event.type == pygame.MOUSEBUTTONDOWN and self.mic_button_rect.collidepoint(event.pos):
+            print("Microphone button clicked!")
+            self.core.start_recording()
+
     def run(self):
         """Main UI application loop (MODIFIED)"""
         
@@ -264,12 +281,24 @@ class KAIRAUI:
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         running = False
+<<<<<<< HEAD
                 # Spacebar removed - using wake word detection instead
             # --- END Key Event Handling ---
+=======
+                    if event.key == pygame.K_SPACE:
+                        # Only call start_recording.
+                        # We will no longer check if it's already recording,
+                        # the core will handle that.
+                        self.core.start_recording()
+                self.handle_mic_button_click(event)  # Handle mic button clicks
+
+            # --- END MODIFIED ---
+>>>>>>> 1b876550efc2fc61bc3473ae33d7ccf3c62ffa3d
             
             self.update_animations(dt)
             self.draw_face()
-        
+            self.draw_mic_button()  # Draw the mic button
+
         self.cleanup()
 
     def cleanup(self):

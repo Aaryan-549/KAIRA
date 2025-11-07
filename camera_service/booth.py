@@ -1,16 +1,15 @@
-"""
-Refactored Photo-Booth Application
-Author:  You
-Date:    2025-11-07
+# Refactored Photo-Booth Application
+# Author:  You
+# Date:    2025-11-07
+# Features:
+#  – Automatic red banner detection for signatures
+#  – Signature background removal and overlaying
+#  – Optional typed banner caption with casual fonts
+#  – Correct image orientation without forced flipping
+#  – Pygame quit calls only at app exit
+#  – Modern enhanced buttons with gradient, shadow, and press effects
+#  – Restored older homescreen with gradient and camera icon
 
-Features:
- – Automatic red banner detection for signatures
- – Signature background removal and overlaying
- – Optional typed banner caption with casual fonts
- – Correct image orientation without forced flipping
- – Pygame quit calls only at app exit
- – Modern enhanced buttons with gradient, shadow, and press effects
-"""
 
 import os
 import cv2
@@ -23,15 +22,18 @@ import qrcode
 import threading
 import time
 
+
 # === Constants ===
 DISPLAY_WIDTH = 1920
 DISPLAY_HEIGHT = 1080
 FULLSCREEN_MODE = True
 
+
 SIGNATURE_RECT_WIDTH = 900
 SIGNATURE_RECT_HEIGHT = 250
 BRUSH_SIZE = 8
 DRAW_COLOUR = (0, 0, 0)
+
 
 CASUAL_FONT_CANDIDATES = (
     "Comic Sans MS",
@@ -40,22 +42,27 @@ CASUAL_FONT_CANDIDATES = (
     "ComicSans",
 )
 
+
 TYPED_SIGNATURE_TEXT = ""
 TYPED_SIGNATURE_RELATIVE_HEIGHT = 0.55
 TYPED_SIGNATURE_COLOUR = (255, 255, 255)
+
 
 FRAME_IMAGE_PATH = "sat_robo.png"
 BACKGROUND_IMAGE_PATH = "back.jpg"
 COUNTDOWN_FOLDER = "countdown_images"
 EXCEL_URL_SHEET = "Satpic.xlsx"
 
+
 GLOBAL_CAMERA = None
 CAMERA_READY = False
+
 
 # ---------- Pygame Enhanced Button ----------
 def draw_button(screen, rect, text, font, is_hover, is_disabled=False, is_pressed=False):
     start_color = (43, 90, 230) if not is_disabled else (100, 100, 100)
     end_color = (66, 135, 245) if not is_disabled else (140, 140, 140)
+
 
     shadow_rect = rect.copy()
     shadow_rect.y += 4
@@ -63,9 +70,11 @@ def draw_button(screen, rect, text, font, is_hover, is_disabled=False, is_presse
     pygame.draw.rect(shadow_surf, (0, 0, 0, 80), shadow_surf.get_rect(), border_radius=15)
     screen.blit(shadow_surf, shadow_rect)
 
+
     button_rect = rect.copy()
     if is_pressed and not is_disabled:
         button_rect.move_ip(0, 2)
+
 
     # Gradient fill
     gradient_surf = pygame.Surface(rect.size, pygame.SRCALPHA)
@@ -77,13 +86,16 @@ def draw_button(screen, rect, text, font, is_hover, is_disabled=False, is_presse
         pygame.draw.line(gradient_surf, (r, g, b), (0, y), (rect.width, y))
     screen.blit(gradient_surf, button_rect)
 
+
     outline_color = (0, 180, 120) if not is_disabled else (50, 50, 50)
     pygame.draw.rect(screen, outline_color, button_rect, 3, border_radius=15)
+
 
     text_color = (230, 230, 230) if not is_disabled else (130, 130, 130)
     text_surf = font.render(text, True, text_color)
     text_rect = text_surf.get_rect(center=button_rect.center)
     screen.blit(text_surf, text_rect)
+
 
 # ---------- Camera Initialization ----------
 def initialise_camera_background():
@@ -104,6 +116,7 @@ def initialise_camera_background():
         print(f"Error initialising camera: {exc}")
         CAMERA_READY = False
 
+
 # ---------- Utilities ----------
 def resize_frame_without_stretch(frame, target_w, target_h):
     h, w = frame.shape[:2]
@@ -118,6 +131,7 @@ def resize_frame_without_stretch(frame, target_w, target_h):
         y0 = (h - new_h) // 2
         frame = frame[y0:y0 + new_h, :]
     return cv2.resize(frame, (target_w, target_h), interpolation=cv2.INTER_LINEAR)
+
 
 def detect_red_banner(frame_img: Image.Image):
     rgba = frame_img.convert("RGBA")
@@ -137,6 +151,7 @@ def detect_red_banner(frame_img: Image.Image):
             best_area = area
             best_bbox = (x, y, x + bw, y + bh)
     return best_bbox
+
 
 # ---------- Compose photo ----------
 def compose_photo_with_frame(counter, photo_path, frame_path=FRAME_IMAGE_PATH, output_folder="framed_photos", typed_signature=TYPED_SIGNATURE_TEXT):
@@ -181,6 +196,7 @@ def compose_photo_with_frame(counter, photo_path, frame_path=FRAME_IMAGE_PATH, o
     print(f"Framed photo saved as {out_path}")
     return out_path
 
+
 # ---------- Strip white from signature ----------
 def strip_white_pixels(pil_sig: Image.Image):
     rgba = pil_sig.convert("RGBA")
@@ -190,6 +206,7 @@ def strip_white_pixels(pil_sig: Image.Image):
     a[mask] = 0
     cleaned = cv2.merge([r,g,b,a])
     return Image.fromarray(cleaned, mode="RGBA")
+
 
 # ---------- Paste signature ----------
 def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_folder="signed_photos"):
@@ -211,6 +228,7 @@ def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_f
     print(f"Signed photo saved as {out_path}")
     return out_path
 
+
 # ---------- Pygame Signature pad ----------
 def pygame_signature_rect():
     pygame.init()
@@ -218,6 +236,7 @@ def pygame_signature_rect():
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
     pygame.display.set_caption("Sign your signature")
     clock = pygame.time.Clock()
+
 
     overlay = pygame.Surface((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.SRCALPHA)
     overlay.fill((0,0,0,180))
@@ -227,16 +246,19 @@ def pygame_signature_rect():
     drawing_surface = pygame.Surface((SIGNATURE_RECT_WIDTH, SIGNATURE_RECT_HEIGHT), pygame.SRCALPHA)
     drawing_surface.fill((255,255,255))
 
+
     btn_w, btn_h = 200, 60
     btn_y = pad_rect.bottom + 40
     save_btn = pygame.Rect(DISPLAY_WIDTH//2 - btn_w -20, btn_y, btn_w, btn_h)
     cancel_btn = pygame.Rect(DISPLAY_WIDTH//2 + 20, btn_y, btn_w, btn_h)
     clear_btn = pygame.Rect(DISPLAY_WIDTH//2 - btn_w//2, btn_y + 80, btn_w, btn_h)
 
+
     font_btn = pygame.font.Font(None, 44)
     font_title = pygame.font.Font(None, 48)
     drawing = False
     last_pos = None
+
 
     while True:
         mouse_pos = pygame.mouse.get_pos()
@@ -272,6 +294,7 @@ def pygame_signature_rect():
         else:
             last_pos = None
 
+
         screen.fill((30,30,30))
         screen.blit(overlay, (0,0))
         title = font_title.render("Please sign below", True, (255,255,255))
@@ -285,6 +308,7 @@ def pygame_signature_rect():
         draw_button(screen, clear_btn, "CLEAR", font_btn, clear_hover)
         pygame.display.flip()
         clock.tick(60)
+
 
 # ---------- URL Fetch and QR Code ----------
 def get_url_from_excel(counter, excel_path=EXCEL_URL_SHEET, sheet_name="Sheet1"):
@@ -301,6 +325,7 @@ def get_url_from_excel(counter, excel_path=EXCEL_URL_SHEET, sheet_name="Sheet1")
     print(f"No valid URL found for photo {counter}.")
     return None
 
+
 def generate_qr_code(url, counter, output_folder="qr_codes"):
     os.makedirs(output_folder, exist_ok=True)
     qr = qrcode.make(url)
@@ -309,15 +334,18 @@ def generate_qr_code(url, counter, output_folder="qr_codes"):
     print(f"QR code saved as {qr_path}")
     return qr_path
 
+
 # --------- Gradients, Countdown, Letterbox Helpers (no image flipping here) ---------
 def create_gradient_surface(w, h, top, bottom):
-    surf = pygame.Surface((w,h))
+    surf = pygame.Surface((w, h))
     for y in range(h):
-        r = int(top[0]*(1-y/h)+bottom[0]*(y/h))
-        g = int(top[1]*(1-y/h)+bottom[1]*(y/h))
-        b = int(top[2]*(1-y/h)+bottom[2]*(y/h))
-        pygame.draw.line(surf, (r,g,b), (0,y), (w,y))
+        ratio = y / h
+        r = int(top[0] * (1 - ratio) + bottom[0] * ratio)
+        g = int(top[1] * (1 - ratio) + bottom[1] * ratio)
+        b = int(top[2] * (1 - ratio) + bottom[2] * ratio)
+        pygame.draw.line(surf, (r, g, b), (0, y), (w, y))
     return surf
+
 
 def preload_countdown_images(folder=COUNTDOWN_FOLDER, scale=0.4):
     images = {}
@@ -329,6 +357,7 @@ def preload_countdown_images(folder=COUNTDOWN_FOLDER, scale=0.4):
                 img = cv2.resize(img, (int(img.shape[1]*scale), int(img.shape[0]*scale)), cv2.INTER_AREA)
                 images[fname] = img
     return images
+
 
 def blend_countdown_overlay(frame, overlay, x1,x2,y1,y2):
     if y1<0 or x1<0 or y2>frame.shape[0] or x2>frame.shape[1]:
@@ -345,6 +374,7 @@ def blend_countdown_overlay(frame, overlay, x1,x2,y1,y2):
     blended = (1.0 - mask)*region + mask*ov
     frame[y1:y2, x1:x2] = blended.astype(np.uint8)
     return frame
+
 
 def resize_frame_letterbox(frame, target_w, target_h):
     h, w = frame.shape[:2]
@@ -363,8 +393,64 @@ def resize_frame_letterbox(frame, target_w, target_h):
     canvas[y_off:y_off+new_h, x_off:x_off+new_w] = resized
     return canvas
 
-# ---------- Show Home Screen ----------
-def show_home_screen():
+
+# ---------- Older Home Screen with Gradient and Camera Icon ----------
+def show_intro_screen():
+    pygame.init()
+    flags = pygame.FULLSCREEN if FULLSCREEN_MODE else 0
+    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
+    pygame.display.set_caption("Photo Booth")
+    clock = pygame.time.Clock()
+
+    # Increase gradient color gap for clearer visible effect
+    top_color = (0, 50, 130)      # Brighter blue top
+    bottom_color = (0, 0, 40)     # Darker blue bottom
+    bg_grad = create_gradient_surface(DISPLAY_WIDTH, DISPLAY_HEIGHT, top_color, bottom_color)
+
+    camera_icon_size = 200
+    camera_icon_rect = pygame.Rect(
+        (DISPLAY_WIDTH - camera_icon_size) // 2,
+        (DISPLAY_HEIGHT - camera_icon_size) // 2 - 100,
+        camera_icon_size,
+        camera_icon_size
+    )
+
+    font_title = pygame.font.Font(None, 120)
+    font_sub = pygame.font.Font(None, 48)
+
+    while True:
+        clock.tick(60)
+        hover = camera_icon_rect.collidepoint(pygame.mouse.get_pos())
+
+        for ev in pygame.event.get():
+            if ev.type == pygame.QUIT:
+                return False
+            if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                if camera_icon_rect.collidepoint(pygame.mouse.get_pos()):
+                    return True
+
+        screen.blit(bg_grad, (0, 0))  # Draw gradient background
+
+        title = font_title.render("Photo Booth", True, (255, 255, 255))
+        screen.blit(title, title.get_rect(center=(DISPLAY_WIDTH // 2, 100)))
+
+        sub = font_sub.render("Tap the camera to start", True, (200, 200, 220))
+        screen.blit(sub, sub.get_rect(center=(DISPLAY_WIDTH // 2, 800)))
+
+        # Camera icon: outer circle with hover effect
+        if hover:
+            pygame.draw.circle(screen, (100, 200, 255), camera_icon_rect.center, camera_icon_size // 2, 4)
+        else:
+            pygame.draw.circle(screen, (100, 150, 255), camera_icon_rect.center, camera_icon_size // 2, 3)
+
+        # Inner circle of camera icon
+        pygame.draw.circle(screen, (100, 150, 255), camera_icon_rect.center, camera_icon_size // 4, 2)
+
+        pygame.display.flip()
+
+
+# ---------- Show Photo Booth Screen ----------
+def show_photo_booth_screen():
     pygame.init()
     flags = pygame.FULLSCREEN if FULLSCREEN_MODE else 0
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
@@ -406,19 +492,18 @@ def show_home_screen():
         draw_button(screen, btn_rect, "START", font_btn, hover, not CAMERA_READY)
         pygame.display.flip()
 
-# ---------- Framed Photo Preview with CONTINUE Button ----------
-def display_framed_photo_with_button(framed_photo_path: str, duration: int = 5):
-    img = cv2.imread(framed_photo_path)
+
+# ---------- Display signed photo with button ----------
+def display_signed_photo_with_button(signed_photo_path: str, duration: int = 5):
+    img = cv2.imread(signed_photo_path)
     if img is None:
-        print("Error: could not load framed photo")
+        print("Error: could not load signed photo")
         return
     img = resize_frame_letterbox(img, DISPLAY_WIDTH, DISPLAY_HEIGHT)
-    # Convert from BGR (OpenCV default) to RGB (Pygame)
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     pygame.init()
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
-    pygame.display.set_caption("Your Photo")
-    # Create surface without rotating, but swap axes for Pygame
+    pygame.display.set_caption("Your Signed Photo")
     img_surf = pygame.surfarray.make_surface(img_rgb.swapaxes(0,1))
     btn_w, btn_h = 250, 70
     btn_rect = pygame.Rect((DISPLAY_WIDTH - btn_w)//2, DISPLAY_HEIGHT - 120, btn_w, btn_h)
@@ -449,16 +534,19 @@ def display_qr_code_with_button(qr_path):
     btn_rect = pygame.Rect((DISPLAY_WIDTH - btn_w) // 2, DISPLAY_HEIGHT - 100, btn_w, btn_h)
     font = pygame.font.Font(None, 44)
 
+
     if os.path.exists(BACKGROUND_IMAGE_PATH):
         bg_img = pygame.image.load(BACKGROUND_IMAGE_PATH)
         bg_img = pygame.transform.scale(bg_img, (DISPLAY_WIDTH, DISPLAY_HEIGHT))
     else:
         bg_img = create_gradient_surface(DISPLAY_WIDTH, DISPLAY_HEIGHT, (15, 23, 42), (25, 40, 70))
 
+
     # QR code size and position centered
     qr_w, qr_h = qr_img.get_size()
     qr_x = (DISPLAY_WIDTH - qr_w) // 2
     qr_y = (DISPLAY_HEIGHT - qr_h) // 2 - 50  # slight upward shift
+
 
     while True:
         hover = btn_rect.collidepoint(pygame.mouse.get_pos())
@@ -472,6 +560,7 @@ def display_qr_code_with_button(qr_path):
         screen.blit(qr_img, (qr_x, qr_y))
         draw_button(screen, btn_rect, "DONE", font, hover)
         pygame.display.flip()
+
 
 # ---------- Main Live Capture Workflow ----------
 def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
@@ -499,8 +588,9 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
             print("Failed to grab frame.")
             break
         frame = resize_frame_without_stretch(frame, DISPLAY_WIDTH, DISPLAY_HEIGHT)
+        frame = cv2.flip(frame, 1)  # Flip preview horizontally to mirror user movements
         frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        frame_surf = pygame.surfarray.make_surface(frame_rgb.swapaxes(0,1))
+        frame_surf = pygame.surfarray.make_surface(frame_rgb.swapaxes(0, 1))
         hover_cap = cap_btn.collidepoint(pygame.mouse.get_pos())
         hover_exit = exit_btn.collidepoint(pygame.mouse.get_pos())
         for ev in pygame.event.get():
@@ -517,36 +607,41 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
                             if not ret2:
                                 continue
                             fr2 = resize_frame_without_stretch(fr2, DISPLAY_WIDTH, DISPLAY_HEIGHT)
+                            # Flip countdown frames preview to keep consistent orientation
+                            fr2 = cv2.flip(fr2, 1)
                             if fname in countdown_imgs:
                                 h, w = fr2.shape[:2]
                                 ci = countdown_imgs[fname]
                                 ch, cw = ci.shape[:2]
-                                x1 = (w - cw)//2
-                                y1 = (h - ch)//2
+                                x1 = (w - cw) // 2
+                                y1 = (h - ch) // 2
                                 fr2 = blend_countdown_overlay(fr2, ci, x1, x1 + cw, y1, y1 + ch)
                             fr2_rgb = cv2.cvtColor(fr2, cv2.COLOR_BGR2RGB)
-                            surf2 = pygame.surfarray.make_surface(fr2_rgb.swapaxes(0,1))
+                            surf2 = pygame.surfarray.make_surface(fr2_rgb.swapaxes(0, 1))
                             screen.blit(surf2, (0, 0))
                             pygame.display.flip()
                     ret3, photo = cap.read()
                     if not ret3:
                         print("Capture failed.")
                         continue
+                    # Do NOT flip captured photo here, keep it true to reality
                     counter += 1
                     photo_path = os.path.join(photos_dir, f"{counter}.jpg")
                     cv2.imwrite(photo_path, photo)
                     framed = compose_photo_with_frame(counter, photo_path, frame_path)
-                    display_framed_photo_with_button(framed)
                     sig_img = pygame_signature_rect()
                     if sig_img is None:
-                        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
+                        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT),
+                                                         pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
                         continue
                     signed = paste_signature_on_frame(counter, framed, sig_img)
+                    display_signed_photo_with_button(signed)
                     url = get_url_from_excel(counter)
                     if url:
                         qr_path = generate_qr_code(url, counter)
                         display_qr_code_with_button(qr_path)
-                    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
+                    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT),
+                                                     pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
                     print(f"✓ Complete workflow finished for photo {counter}")
                     continue
         screen.blit(frame_surf, (0, 0))
@@ -555,6 +650,7 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
         pygame.display.flip()
         clock.tick(60)
 
+
 # ---------- Main ----------
 def main():
     print("Starting Photo Booth…")
@@ -562,15 +658,19 @@ def main():
     pygame.init()
     threading.Thread(target=initialise_camera_background, daemon=True).start()
     while True:
-        if show_home_screen():
-            live_video_capture_and_workflow()
-            print("Returning to home screen…")
+        if show_intro_screen():
+            if show_photo_booth_screen():
+                live_video_capture_and_workflow()
+                print("Returning to intro screen…")
+            else:
+                break
         else:
             break
     if GLOBAL_CAMERA is not None:
         GLOBAL_CAMERA.release()
         print("Camera released")
     pygame.quit()
+
 
 if __name__ == "__main__":
     main()

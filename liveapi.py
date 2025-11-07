@@ -319,6 +319,26 @@ async def on_shutdown(app):
     transcription_publisher.close()
     zmq_context.term()
 
+# --- Conversation History ---
+# conversation_history = []
+
+# def add_to_history(user_message, assistant_response):
+#     """Add user and assistant messages to the conversation history."""
+#     conversation_history.append({
+#         "user": user_message,
+#         "assistant": assistant_response
+#     })
+
+# def clear_history():
+#     """Clear the conversation history."""
+#     global conversation_history
+#     conversation_history = []
+
+# def generate_prompt(user_message):
+#     """Generate a prompt for the assistant using conversation history."""
+#     history = "\n".join([f"User: {h['user']}\nAssistant: {h['assistant']}" for h in conversation_history])
+#     return f"{history}\nUser: {user_message}\nAssistant:"
+
 # --- Main Execution ---
 if __name__ == "__main__":
     app = web.Application()

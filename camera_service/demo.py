@@ -202,6 +202,9 @@ def compose_photo_with_frame(counter, photo_path, frame_path=FRAME_IMAGE_PATH, o
     print(f"Framed photo saved as {out_path}")
     return out_path
 
+
+
+
 # ---------- Strip white from signature ----------
 def strip_white_pixels(pil_sig: Image.Image):
     rgba = pil_sig.convert("RGBA")
@@ -271,7 +274,6 @@ def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_f
     framed.save(out_path)
     print(f"Signed photo saved as {out_path}")
     return out_path
-
 
 
 # ---------- Pygame Signature pad ----------

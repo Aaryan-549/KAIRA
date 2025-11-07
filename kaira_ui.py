@@ -257,22 +257,15 @@ class KAIRAUI:
         while running:
             dt = self.clock.tick(60) / 1000.0
             
-            # --- MODIFIED: Key Event Handling ---
+            # --- Key Event Handling (Wake Word Mode) ---
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         running = False
-                    if event.key == pygame.K_SPACE:
-                        # Only call start_recording.
-                        # We will no longer check if it's already recording,
-                        # the core will handle that.
-                        self.core.start_recording()
-                
-                # --- REMOVED: KEYUP handler for spacebar ---
-                
-            # --- END MODIFIED ---
+                # Spacebar removed - using wake word detection instead
+            # --- END Key Event Handling ---
             
             self.update_animations(dt)
             self.draw_face()

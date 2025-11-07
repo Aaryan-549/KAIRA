@@ -12,9 +12,9 @@ except ImportError:
     print("Could not load face_reco.facereco. Running display only.")
     FACE_RECO_LOADED = False
 
-socket_url = "ipc:///tmp/camera_stream"
+socket_url = "tcp://127.0.0.1:5558"  # Changed from IPC to TCP for Windows compatibility
 # NEW: URL for publishing identity data
-identity_pub_url = "ipc:///tmp/identity_stream" 
+identity_pub_url = "tcp://127.0.0.1:5557"  # Changed from IPC to TCP for Windows compatibility 
 
 latest_frame = None
 latest_frame_lock = threading.Lock()

@@ -5,11 +5,11 @@ import os
 
 # ✅ Load heavy models ONCE (on module import)
 face_detector = dlib.get_frontal_face_detector() #type: ignore
-face_encoder = dlib.face_recognition_model_v1( "./models/dlib_face_recognition_resnet_model_v1.dat")   #type: ignore
-shape_predictor = dlib.shape_predictor("./models/shape_predictor_68_face_landmarks.dat") #type: ignore
+face_encoder = dlib.face_recognition_model_v1( "/Users/ishan/dev/kaira_software_local/face_reco/models/dlib_face_recognition_resnet_model_v1.dat")   #type: ignore
+shape_predictor = dlib.shape_predictor("/Users/ishan/dev/kaira_software_local/face_reco/models/shape_predictor_68_face_landmarks.dat") #type: ignore
 
 # Base directory for known faces
-base_dir = "./images"
+base_dir = "/Users/ishan/dev/kaira_software_local/face_reco/images"
 
 
 def load_people_images(base_dir):

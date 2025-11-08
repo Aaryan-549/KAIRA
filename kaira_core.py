@@ -194,11 +194,28 @@ class KAIRACore:
 
     # --- STT Callbacks ---
     def _on_stt_realtime(self, text):
-        """Callback from STTProcessor for realtime transcription updates"""
+        """Realtime STT callback — handles normal text and voice stop command."""
+        if not text:
+            return
+
+        normalized = text.lower().strip()
+
+        # 🔴 STOP COMMAND via STT (works even in middle of speech)
+        if "stop kaira" in normalized:
+            logger.info("🛑 'Stop Kaira' detected in speech — halting listening.")
+            self.stop_recording()
+            with self.state_lock:
+                self.state['display_text'] = ""
+                self.state['is_final_sentence'] = True
+                self.state['listening_state'] = "WAITING"
+            return
+
+        # 🧠 Normal real-time text handling during active listening
         with self.state_lock:
             if self.state['listening_state'] == 'LISTENING':
                 self.state['display_text'] = text
                 self.state['is_final_sentence'] = False
+
 
     def _on_stt_full_sentence(self, text):
         """

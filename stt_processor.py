@@ -24,6 +24,7 @@ class STTProcessor:
     recorder_config = {
         'spinner': False,
         'use_microphone': False, # <-- ROLLED BACK
+        # "input_device_index": 5,
         'model': 'small',
         'language': 'en',
         'silero_sensitivity': 0.5,

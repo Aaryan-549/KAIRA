@@ -281,10 +281,6 @@ class KAIRAUI:
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         running = False
-<<<<<<< HEAD
-                # Spacebar removed - using wake word detection instead
-            # --- END Key Event Handling ---
-=======
                     if event.key == pygame.K_SPACE:
                         # Only call start_recording.
                         # We will no longer check if it's already recording,
@@ -293,7 +289,6 @@ class KAIRAUI:
                 self.handle_mic_button_click(event)  # Handle mic button clicks
 
             # --- END MODIFIED ---
->>>>>>> 1b876550efc2fc61bc3473ae33d7ccf3c62ffa3d
             
             self.update_animations(dt)
             self.draw_face()

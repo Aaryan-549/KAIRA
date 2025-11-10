@@ -341,10 +341,10 @@ if __name__ == "__main__":
     print("=" * 60)
     print("✅ KAIRA Live API Server Ready! (Windows - TCP Mode)")
     print("=" * 60)
-    print("🌐 Listening for WebRTC signaling on port 8081")
+    print("🌐 Listening for WebRTC signaling on port 8082")
     print(f"📡 Publishing AI transcriptions to {AI_TRANSCRIPTION_PUB_URL}")
     print(f"📥 Listening for AI prompts on {AI_PROMPT_PULL_URL}")
     print(f"👤 Subscribing to Identity on {IDENTITY_SUB_URL}")
     print("=" * 60)
     
-    web.run_app(app, host="0.0.0.0", port=8081)
+    web.run_app(app, host="0.0.0.0", port=8082)

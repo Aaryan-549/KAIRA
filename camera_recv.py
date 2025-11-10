@@ -7,7 +7,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 
 # ✅ WINDOWS COMPATIBLE: Use TCP instead of IPC
 socket_url = "tcp://127.0.0.1:5555"  # Changed from tcp://127.0.0.1:5555
-camera_server_url = "http://localhost:8080"
+camera_server_url = "http://localhost:8081"  # Changed to 8081 to avoid Steam conflict
 
 def create_frame_message(frame, topic, send_time):
     """Create a ZMQ message with frame data and metadata."""

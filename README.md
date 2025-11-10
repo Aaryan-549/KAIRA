@@ -266,52 +266,91 @@ Audio Input → Amplitude Analysis → Mouth Position → SVG Rendering → Disp
 
 ## 🎥 Camera Integration (New Feature!)
 
-### Scroll-Revealed Camera Panel
+### Two-Page Scrollable UI
 
-KAIRA now includes an integrated photo booth camera service with a unique scroll-reveal UI:
+KAIRA now includes an integrated photo booth camera service with a modern scrollable two-page interface:
 
 **Key Features**:
-- **Scroll-Based Reveal**: Scroll UP with mouse wheel to smoothly reveal the camera panel from below
-- **No Visible Scrollbar**: Clean, modern interface without traditional scrollbars
-- **Live Camera Preview**: Real-time camera feed displayed in the panel
-- **Photo Booth Workflow**: Full-featured photo booth with countdown, frame overlay, signature capture, and QR code generation
-- **Seamless Integration**: Camera panel overlays the main KAIRA UI without disrupting voice assistant functionality
+- **Scrollable Interface**: Smooth scroll DOWN to reveal the camera service page below the main dashboard
+- **Visible Scrollbar**: Intuitive scrollbar on the right side with drag support
+- **Separate Camera Service**: Full-featured photo booth runs as independent application
+- **Launch Button**: One-click launch of photo booth workflow in separate window
+- **Independent Services**: Camera service and KAIRA UI run on different servers for optimal performance
 
 **How to Use**:
-1. Launch KAIRA normally - the dashboard appears first
-2. **Scroll UP** with mouse wheel to reveal the camera panel
-3. **Scroll DOWN** to hide the camera panel
-4. Click **"LAUNCH PHOTO BOOTH"** button to start the full photo booth experience
-5. Follow on-screen prompts for photo capture, signature, and download
+1. **Start Camera Services First**:
+   ```bash
+   python launch_camera_services.py
+   ```
+   This starts the camera server (port 8080) and ZMQ publisher.
 
-**Camera Service Architecture**:
-```python
-# ZMQ Frame Streaming
-Camera Feed → ZMQ Publisher (serve_camera.py)
-           ↓
-      ZMQ Subscriber (demo.py receiver thread)
-           ↓
-      KAIRA UI Camera Panel (kaira_ui.py)
-           ↓
-      User Interface (smooth scroll reveal)
+2. **Launch KAIRA UI**:
+   ```bash
+   python main.py  # or kaira_ui.py
+   ```
+   The main KAIRA dashboard appears (Page 1).
+
+3. **Navigate to Camera Service**:
+   - **Scroll DOWN** with mouse wheel to reveal Page 2 (Camera Service launcher)
+   - **Scroll UP** to return to Page 1 (KAIRA Dashboard)
+   - Use **arrow keys** (UP/DOWN) for keyboard navigation
+   - **Drag scrollbar** for precise positioning
+
+4. **Launch Photo Booth**:
+   - On Page 2, click the **"🚀 LAUNCH PHOTO BOOTH"** button
+   - Photo booth opens in a NEW WINDOW (separate process)
+   - Follow on-screen prompts for: countdown → photo capture → frame overlay → signature → QR code
+
+**System Architecture**:
+```
+┌─────────────────────────────────────┐
+│  Page 1: KAIRA Dashboard            │
+│  - Animated AI Face                 │
+│  - Voice Assistant Controls         │
+│  - Real-time Animation              │
+└─────────────────────────────────────┘
+                 ↓ Scroll Down
+┌─────────────────────────────────────┐
+│  Page 2: Camera Service Launcher    │
+│  - Launch Button                    │
+│  - Service Instructions             │
+│  - Status Information               │
+└─────────────────────────────────────┘
+                 ↓ Click Launch
+┌─────────────────────────────────────┐
+│  New Window: Photo Booth            │
+│  (Separate Process - demo.py)       │
+│  - Live Camera Feed (ZMQ)           │
+│  - Countdown Timer                  │
+│  - Photo Capture with Frame         │
+│  - Signature Pad                    │
+│  - QR Code Generation & Display     │
+└─────────────────────────────────────┘
 ```
 
 **Technical Implementation**:
-- **Frame Transport**: ZMQ socket (`tcp://127.0.0.1:5555`) for efficient video streaming
-- **Fallback Support**: Automatic webcam fallback if ZMQ stream unavailable
-- **Smooth Animation**: 600px/s scroll speed with frame-locked updates
-- **Thread-Safe**: Background receiver thread for non-blocking frame updates
+- **Two-Page Layout**: Vertical canvas with `total_content_height = screen_height * 2`
+- **Smooth Scrolling**: Mouse wheel (50px/event), arrow keys (100px/event), scrollbar dragging
+- **Separate Processes**: Photo booth launches via `subprocess.Popen()` in new console window
+- **ZMQ Streaming**: Camera frames streamed via `tcp://127.0.0.1:5555` for photo booth use
+- **Independent Services**: KAIRA UI and camera service don't block each other
 
-### Camera Panel Controls
+### Navigation Controls
 
-**Mouse Wheel**:
-- Scroll UP → Reveal camera panel (slides from bottom)
-- Scroll DOWN → Hide camera panel (slides to bottom)
+**Mouse**:
+- **Scroll Wheel** → Scroll by 50px per notch
+- **Scrollbar Drag** → Precise positioning
+- **Button Click** → Launch photo booth (Page 2 only)
 
-**Launch Button**:
-- Click "LAUNCH PHOTO BOOTH" when panel is fully visible
-- Starts full photo booth workflow in background thread
-- Includes: countdown, photo capture, frame overlay, signature pad, and QR code display
+**Keyboard**:
+- **UP Arrow** → Scroll up 100px
+- **DOWN Arrow** → Scroll down 100px
+- **ESC** → Exit application
+
+**Visual Feedback**:
+- Scrollbar changes color on hover and drag
+- Launch button shows gradient effect on hover
+- Smooth transitions with clamped scroll bounds
 
 ## 🚀 Getting Started
 
@@ -393,15 +432,29 @@ python speaking_face.py
 
 To test just the camera integration without full KAIRA services:
 
+**Step 1: Launch Camera Services**
+```bash
+python launch_camera_services.py
+```
+This starts:
+- Camera Server (WebRTC) on port 8080
+- ZMQ Frame Publisher on tcp://127.0.0.1:5555
+
+**Step 2: Wait 2-3 seconds, then run the test**
 ```bash
 python test_camera_integration.py
 ```
 
 This will launch the UI with a mock core, allowing you to test:
-- Scroll reveal/hide behavior
+- Scroll reveal/hide behavior (scroll wheel or UP/DOWN arrow keys)
 - Camera panel animation smoothness
-- Webcam fallback functionality
+- Live camera preview from ZMQ stream
+- Webcam fallback if ZMQ unavailable
 - UI responsiveness
+
+**Controls**:
+- Mouse wheel (any direction) or UP/DOWN arrow keys to toggle camera panel
+- ESC to exit
 
 ## 🔧 Configuration
 
@@ -419,17 +472,26 @@ DISPLAY_HEIGHT = 1080
 FULLSCREEN_MODE = True
 ```
 
-**Camera Panel (kaira_ui.py)**:
+**Scrollable UI (kaira_ui.py)**:
 ```python
-# Scroll Animation
-self.camera_scroll_speed = 600.0  # pixels per second
+# Two-Page Layout
+self.total_content_height = self.screen_height * 2  # 2 pages
+self.max_scroll = self.total_content_height - self.screen_height
 
-# Panel Positioning
-self.camera_panel_y = self.screen_height  # starts off-screen
-self.camera_panel_target_y = self.screen_height  # hidden by default
+# Scroll State
+self.scroll_y = 0  # Current scroll position (0 to max_scroll)
+self.wheel_scroll_amount = 50  # Pixels per wheel notch
+self.key_scroll_amount = 100  # Pixels per arrow key press
 
-# Reveal: target_y = 0 (scroll up)
-# Hide: target_y = screen_height (scroll down)
+# Scrollbar Configuration
+self.scrollbar_width = 12  # Scrollbar width in pixels
+self.scrollbar_color = (60, 70, 90)  # Default color
+self.scrollbar_hover_color = (80, 90, 110)  # Hover state
+self.scrollbar_drag_color = (100, 120, 150)  # Dragging state
+
+# Page Boundaries
+# Page 1: scroll_y = 0 to screen_height/2 (KAIRA Dashboard)
+# Page 2: scroll_y = screen_height/2 to screen_height (Camera Service)
 ```
 
 **Photo Booth Workflow**:

@@ -201,14 +201,14 @@ if __name__ == "__main__":
     print("🎥 CAMERA SERVER (Windows)")
     print("=" * 60)
     print("📡 Serving single camera (index 0)")
-    print("🌐 Listening on http://0.0.0.0:8080")
+    print("🌐 Listening on http://0.0.0.0:8081")
     print("🔌 WebRTC endpoint: POST /offer")
     print("=" * 60)
     print("Press Ctrl+C to stop")
     print()
     
     try:
-        web.run_app(app, host="0.0.0.0", port=8080, loop=loop)
+        web.run_app(app, host="0.0.0.0", port=8081, loop=loop)
     except KeyboardInterrupt:
         print("\n⚡ Server interrupted by user")
     finally:

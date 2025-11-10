@@ -11,8 +11,6 @@ import time
 import zmq
 import json
 
-
-
 # === Constants ===
 DISPLAY_WIDTH = 1920
 DISPLAY_HEIGHT = 1080

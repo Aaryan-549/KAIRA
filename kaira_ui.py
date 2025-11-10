@@ -3,7 +3,10 @@ import numpy as np
 import threading
 import time
 import math
+import cv2
 from kaira_core import KAIRACore 
+# Camera service integration (lightweight live-preview)
+from camera_service import demo as cam_demo
 
 class KAIRAUI:
     def __init__(self, core: KAIRACore):
@@ -52,7 +55,31 @@ class KAIRAUI:
         self.mic_button_color = (0, 208, 255)  # Bright blue
         self.mic_button_text = pygame.font.SysFont("Arial", 20).render("Mic", True, (255, 255, 255))
 
-        print("KAIRA UI initialized.")
+        # --- Camera panel state (Scroll-reveal integration) ---
+        # The camera panel slides in from below when user scrolls up.
+        # Implementation: No visible scrollbar, smooth animation, non-blocking.
+        
+        # camera_panel_y: Current Y position of panel top edge
+        #   - Starts at screen_height (fully hidden below screen)
+        #   - Animates to 0 when revealed (panel top at screen top)
+        #   - Animates back to screen_height when hidden
+        self.camera_panel_y = self.screen_height
+        self.camera_panel_target_y = self.screen_height  # Target position for animation
+        self.camera_panel_height = self.screen_height    # Full-height panel overlay
+        self.camera_scroll_speed = 600.0                 # Animation speed (px/sec)
+        
+        # ZMQ frame receiver thread (started lazily on first reveal)
+        self.camera_thread_started = False
+        self.camera_receiver_thread = None
+        
+        # UI elements
+        self.camera_button_font = pygame.font.SysFont("Arial", 30)
+        
+        # Fallback webcam for testing (used if ZMQ stream unavailable)
+        self.fallback_webcam = None
+        self.use_fallback = False
+
+        print("KAIRA UI initialized.")   
 
     def update_animations(self, dt):
         """Update smooth animations"""
@@ -251,6 +278,129 @@ class KAIRAUI:
         text_rect = self.mic_button_text.get_rect(center=self.mic_button_rect.center)
         self.screen.blit(self.mic_button_text, text_rect)
 
+    # ---------------- Camera integration helpers ----------------
+    def start_camera_receiver_thread(self):
+        """Start camera_service's ZMQ frame receiver in background once."""
+        if self.camera_thread_started:
+            return
+        try:
+            self.camera_receiver_thread = threading.Thread(target=cam_demo.zmq_frame_receiver, daemon=True)
+            self.camera_receiver_thread.start()
+            self.camera_thread_started = True
+            print("Camera receiver thread started.")
+        except Exception as e:
+            print(f"Failed to start camera receiver: {e}")
+            print("Attempting to use fallback webcam...")
+            try:
+                self.fallback_webcam = cv2.VideoCapture(0)
+                if self.fallback_webcam.isOpened():
+                    self.use_fallback = True
+                    print("✅ Fallback webcam initialized.")
+                else:
+                    print("⚠️ No webcam available.")
+            except Exception as e2:
+                print(f"⚠️ Fallback webcam failed: {e2}")
+
+    def update_camera(self, dt):
+        """Smoothly animate camera panel position toward target."""
+        if self.camera_panel_y == self.camera_panel_target_y:
+            return
+        diff = self.camera_panel_target_y - self.camera_panel_y
+        max_step = self.camera_scroll_speed * dt
+        if abs(diff) <= max_step:
+            self.camera_panel_y = self.camera_panel_target_y
+        else:
+            self.camera_panel_y += max_step if diff > 0 else -max_step
+
+    def draw_camera_panel(self):
+        """Draw the camera panel (live preview) sliding in from bottom when revealed."""
+        # If fully hidden, nothing to draw
+        if self.camera_panel_y >= self.screen_height:
+            return
+
+        # Background for panel (slightly translucent)
+        panel_surf = pygame.Surface((self.screen_width, self.camera_panel_height))
+        panel_surf.fill((15, 18, 25))
+
+        # Try fetching latest frame from camera service or fallback
+        frame = None
+        try:
+            frame = cam_demo.get_latest_frame()
+        except Exception:
+            frame = None
+        
+        # If no ZMQ frame, try fallback webcam
+        if frame is None and self.use_fallback and self.fallback_webcam is not None:
+            ret, frame = self.fallback_webcam.read()
+            if not ret:
+                frame = None
+
+        if frame is not None:
+            try:
+                # Ensure correct size and convert BGR->RGB
+                frame_resized = cam_demo.resize_frame_without_stretch(frame, self.screen_width, self.camera_panel_height)
+                frame_rgb = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2RGB)
+                frame_surf = pygame.surfarray.make_surface(frame_rgb.swapaxes(0, 1))
+                panel_surf.blit(frame_surf, (0, 0))
+            except Exception:
+                # fallback: plain fill
+                panel_surf.fill((20, 20, 20))
+        else:
+            # No frame yet: show gradient / waiting message
+            panel_surf.fill((30, 30, 30))
+            waiting_font = pygame.font.SysFont("Arial", 28)
+            txt = waiting_font.render("Camera preview — scroll down to hide", True, (200, 200, 200))
+            panel_surf.blit(txt, (20, 20))
+
+        # Draw a launch button near bottom-center of the panel
+        btn_w, btn_h = 340, 64
+        btn_x = (self.screen_width - btn_w) // 2
+        btn_y = self.camera_panel_height - btn_h - 40
+        btn_rect = pygame.Rect(btn_x, btn_y, btn_w, btn_h)
+        hover = btn_rect.collidepoint(pygame.mouse.get_pos()[0], pygame.mouse.get_pos()[1] - int(self.camera_panel_y))
+        # Use camera_service.draw_button for consistent look
+        try:
+            cam_demo.draw_button(panel_surf, btn_rect.move(0,0), "LAUNCH PHOTO BOOTH", self.camera_button_font, hover)
+        except Exception:
+            # fallback simple button
+            pygame.draw.rect(panel_surf, (50,120,220), btn_rect, border_radius=12)
+            label = self.camera_button_font.render("LAUNCH PHOTO BOOTH", True, (255,255,255))
+            panel_surf.blit(label, label.get_rect(center=btn_rect.center))
+
+        # Save the button rect in screen coordinates for click handling
+        self.camera_launch_rect = pygame.Rect(btn_x, int(self.camera_panel_y) + btn_y, btn_w, btn_h)
+
+        # Blit panel to screen at its y position
+        self.screen.blit(panel_surf, (0, int(self.camera_panel_y)))
+    
+    def draw_scroll_hint(self):
+        """Draw a hint at the bottom of screen to show camera panel is available."""
+        # Only show hint when panel is hidden or mostly hidden
+        if self.camera_panel_y > self.screen_height * 0.8:
+            hint_font = pygame.font.SysFont("Arial", 20)
+            hint_text = "⬆️ Scroll UP or press UP ARROW to reveal Camera Panel"
+            hint_surf = hint_font.render(hint_text, True, (120, 120, 120))
+            hint_rect = hint_surf.get_rect(center=(self.screen_width // 2, self.screen_height - 30))
+            # Semi-transparent background
+            bg_rect = hint_rect.inflate(20, 10)
+            bg_surf = pygame.Surface(bg_rect.size, pygame.SRCALPHA)
+            bg_surf.fill((0, 0, 0, 150))
+            self.screen.blit(bg_surf, bg_rect)
+            self.screen.blit(hint_surf, hint_rect)
+
+    def handle_camera_click(self, event):
+        """Handle clicks on camera UI (launch button)."""
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            pos = event.pos
+            if hasattr(self, 'camera_launch_rect') and self.camera_launch_rect.collidepoint(pos):
+                # Only launch if panel is fully visible
+                if self.camera_panel_y == 0:
+                    print("Launching full Photo Booth in background thread...")
+                    try:
+                        t = threading.Thread(target=cam_demo.live_video_capture_and_workflow, daemon=True)
+                        t.start()
+                    except Exception as e:
+                        print(f"Failed to launch photo booth: {e}")
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button."""
         if event.type == pygame.MOUSEBUTTONDOWN and self.mic_button_rect.collidepoint(event.pos):
@@ -265,8 +415,10 @@ class KAIRAUI:
         print("🤖 KAIRA - STT & Animation Demo (Tap-to-Talk)")
         print("=" * 70)
         print("\n🎮 CONTROLS:")
-        print("  PRESS Spacebar to talk.")
-        print("  ESC    → Exit")
+        print("  SPACEBAR → Talk")
+        print("  UP ARROW or SCROLL UP → Reveal Camera Panel")
+        print("  DOWN ARROW or SCROLL DOWN → Hide Camera Panel")
+        print("  ESC → Exit")
         print("=" * 70 + "\n")
         # --- END NEW ---
         
@@ -286,13 +438,50 @@ class KAIRAUI:
                         # We will no longer check if it's already recording,
                         # the core will handle that.
                         self.core.start_recording()
+                    # Keyboard alternatives for camera panel reveal/hide
+                    if event.key == pygame.K_UP:
+                        # UP arrow: reveal camera panel
+                        print("🔼 UP arrow pressed - revealing camera panel")
+                        self.camera_panel_target_y = 0
+                        self.start_camera_receiver_thread()
+                    elif event.key == pygame.K_DOWN:
+                        # DOWN arrow: hide camera panel
+                        print("🔽 DOWN arrow pressed - hiding camera panel")
+                        self.camera_panel_target_y = self.screen_height
+                
+                # Mouse wheel: reveal/hide camera panel (no visible scrollbar)
+                # This implements the scroll-reveal feature requested by user:
+                #   - Scroll UP (event.y > 0) reveals the camera panel
+                #   - Scroll DOWN (event.y < 0) hides the camera panel
+                #   - Animation is smooth with no visible scrollbar
+                elif event.type == pygame.MOUSEWHEEL:
+                    print(f"🖱️ Mouse wheel event detected: y={event.y}")
+                    if event.y > 0:
+                        # Scroll UP: reveal camera panel by setting target to top
+                        print("⬆️ Scroll UP detected - revealing camera panel")
+                        self.camera_panel_target_y = 0
+                        # Lazily start ZMQ receiver thread on first reveal
+                        self.start_camera_receiver_thread()
+                    elif event.y < 0:
+                        # Scroll DOWN: hide camera panel by setting target to bottom
+                        print("⬇️ Scroll DOWN detected - hiding camera panel")
+                        self.camera_panel_target_y = self.screen_height
+
+                # Handle clickables
                 self.handle_mic_button_click(event)  # Handle mic button clicks
+                self.handle_camera_click(event)
 
             # --- END MODIFIED ---
             
             self.update_animations(dt)
+            # update camera panel animation and state
+            self.update_camera(dt)
             self.draw_face()
             self.draw_mic_button()  # Draw the mic button
+            # draw scroll hint before camera panel so it appears behind panel when revealed
+            self.draw_scroll_hint()
+            # draw camera overlay after primary UI; it will slide in/out
+            self.draw_camera_panel()
 
         self.cleanup()
 

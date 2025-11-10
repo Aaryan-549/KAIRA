@@ -4,7 +4,7 @@ KAIRA (Keep AI Respectfully Accessible) is an intelligent voice assistant featur
 
 ## 🏗️ System Architecture
 
-KAIRA follows a microservices architecture with four main components:
+KAIRA follows a microservices architecture with integrated camera service:
 
 ```
 ┌─────────────────┐    ┌─────────────────┐    ┌─────────────────┐
@@ -13,8 +13,15 @@ KAIRA follows a microservices architecture with four main components:
 └─────────────────┘    └─────────────────┘    └─────────────────┘
          │                       │                       │
          │              ┌────────▼────────┐             │
-         └──────────────►│  Speaking Face  │◄────────────┘
-                        │  (Main Client)  │
+         └──────────────►│   KAIRA UI     │◄────────────┘
+                        │  (Main Client) │
+                        │  + Camera Panel │
+                        └────────┬────────┘
+                                 │
+                        ┌────────▼────────┐
+                        │ Camera Service  │
+                        │ Photo Booth     │
+                        │ ZMQ Frame Stream│
                         └─────────────────┘
 ```
 
@@ -257,6 +264,55 @@ Response Text → TTS Service → Google TTS → WAV Audio → Pygame → Speake
 Audio Input → Amplitude Analysis → Mouth Position → SVG Rendering → Display
 ```
 
+## 🎥 Camera Integration (New Feature!)
+
+### Scroll-Revealed Camera Panel
+
+KAIRA now includes an integrated photo booth camera service with a unique scroll-reveal UI:
+
+**Key Features**:
+- **Scroll-Based Reveal**: Scroll UP with mouse wheel to smoothly reveal the camera panel from below
+- **No Visible Scrollbar**: Clean, modern interface without traditional scrollbars
+- **Live Camera Preview**: Real-time camera feed displayed in the panel
+- **Photo Booth Workflow**: Full-featured photo booth with countdown, frame overlay, signature capture, and QR code generation
+- **Seamless Integration**: Camera panel overlays the main KAIRA UI without disrupting voice assistant functionality
+
+**How to Use**:
+1. Launch KAIRA normally - the dashboard appears first
+2. **Scroll UP** with mouse wheel to reveal the camera panel
+3. **Scroll DOWN** to hide the camera panel
+4. Click **"LAUNCH PHOTO BOOTH"** button to start the full photo booth experience
+5. Follow on-screen prompts for photo capture, signature, and download
+
+**Camera Service Architecture**:
+```python
+# ZMQ Frame Streaming
+Camera Feed → ZMQ Publisher (serve_camera.py)
+           ↓
+      ZMQ Subscriber (demo.py receiver thread)
+           ↓
+      KAIRA UI Camera Panel (kaira_ui.py)
+           ↓
+      User Interface (smooth scroll reveal)
+```
+
+**Technical Implementation**:
+- **Frame Transport**: ZMQ socket (`tcp://127.0.0.1:5555`) for efficient video streaming
+- **Fallback Support**: Automatic webcam fallback if ZMQ stream unavailable
+- **Smooth Animation**: 600px/s scroll speed with frame-locked updates
+- **Thread-Safe**: Background receiver thread for non-blocking frame updates
+
+### Camera Panel Controls
+
+**Mouse Wheel**:
+- Scroll UP → Reveal camera panel (slides from bottom)
+- Scroll DOWN → Hide camera panel (slides to bottom)
+
+**Launch Button**:
+- Click "LAUNCH PHOTO BOOTH" when panel is fully visible
+- Starts full photo booth workflow in background thread
+- Includes: countdown, photo capture, frame overlay, signature pad, and QR code display
+
 ## 🚀 Getting Started
 
 ### Prerequisites
@@ -265,6 +321,7 @@ Audio Input → Amplitude Analysis → Mouth Position → SVG Rendering → Disp
 - Python 3.8+ 
 - Windows/macOS/Linux
 - Microphone and speakers
+- **Webcam** (for camera service)
 - Internet connection (for AI services)
 
 **Required Packages**:
@@ -319,14 +376,75 @@ python speaking_face.py
 - Press `SPACE` to start/stop recording
 - Speak your question or command
 - Watch KAIRA respond with voice and animation
-- Press `Q` to quit
+- Press `ESC` to quit
+
+**Camera Integration**:
+- **Scroll UP** to reveal camera panel
+- **Scroll DOWN** to hide camera panel
+- Click **"LAUNCH PHOTO BOOTH"** to start photo capture workflow
+- Camera panel shows live preview when revealed
 
 **Service Management**:
 - Services auto-start with launcher
 - Health monitoring ensures reliability
 - Graceful shutdown with Ctrl+C
 
+### Quick Test (Camera Integration Only)
+
+To test just the camera integration without full KAIRA services:
+
+```bash
+python test_camera_integration.py
+```
+
+This will launch the UI with a mock core, allowing you to test:
+- Scroll reveal/hide behavior
+- Camera panel animation smoothness
+- Webcam fallback functionality
+- UI responsiveness
+
 ## 🔧 Configuration
+
+### Camera Service Settings
+
+**Frame Streaming (demo.py)**:
+```python
+# ZMQ Socket Configuration
+SOCKET_URL = "tcp://127.0.0.1:5555"
+SOCKET_TOPIC = b"camera_0"
+
+# Display Settings
+DISPLAY_WIDTH = 1920
+DISPLAY_HEIGHT = 1080
+FULLSCREEN_MODE = True
+```
+
+**Camera Panel (kaira_ui.py)**:
+```python
+# Scroll Animation
+self.camera_scroll_speed = 600.0  # pixels per second
+
+# Panel Positioning
+self.camera_panel_y = self.screen_height  # starts off-screen
+self.camera_panel_target_y = self.screen_height  # hidden by default
+
+# Reveal: target_y = 0 (scroll up)
+# Hide: target_y = screen_height (scroll down)
+```
+
+**Photo Booth Workflow**:
+```python
+# Signature Pad
+SIGNATURE_RECT_WIDTH = 900
+SIGNATURE_RECT_HEIGHT = 250
+BRUSH_SIZE = 8
+
+# Countdown Images
+COUNTDOWN_FOLDER = "countdown_images"  # 3.png, 2.png, 1.png
+
+# Frame Overlay
+FRAME_IMAGE_PATH = "sat_robo.png"  # Photo frame template
+```
 
 ### Audio Settings
 ```python
@@ -469,6 +587,30 @@ python kaira_launcher.py
 - Reduce background noise
 - Speak clearly and at moderate pace
 - Verify internet connection for Google services
+
+**5. Camera Panel Issues**:
+```bash
+# Missing dependencies
+pip install qrcode pillow pandas openpyxl
+
+# Camera not detected
+# Check webcam permissions and availability
+# Verify ZMQ socket is running (serve_camera.py)
+
+# Scroll not working
+# Ensure pygame window has focus
+# Try clicking window first, then scroll
+
+# Panel animation jerky
+# Check CPU usage and close unnecessary apps
+# Adjust scroll_speed in kaira_ui.py (line ~63)
+```
+
+**6. Photo Booth Launch Fails**:
+- Ensure camera panel is fully visible (scroll up completely)
+- Check that demo.py dependencies are installed
+- Verify Excel file exists: `camera_service/Satpic.xlsx`
+- Check frame image exists: `camera_service/sat_robo.png`
 
 ### Log Analysis
 - Service logs available in console output

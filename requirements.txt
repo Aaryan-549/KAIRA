@@ -15,5 +15,10 @@ uvicorn
 requests
 python-dotenv
 RealtimeSTT
-dlib
+# dlib
 openwakeword
+# Camera service dependencies
+qrcode
+pillow
+pandas
+openpyxl

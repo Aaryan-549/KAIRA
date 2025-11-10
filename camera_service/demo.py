@@ -12,9 +12,13 @@ import zmq
 import json
 
 # === Constants ===
-DISPLAY_WIDTH = 1920
-DISPLAY_HEIGHT = 1080
-FULLSCREEN_MODE = True
+# Auto-detect screen size, but cap at 1920x1080
+import pygame
+pygame.init()
+info = pygame.display.Info()
+DISPLAY_WIDTH = min(info.current_w, 1920)
+DISPLAY_HEIGHT = min(info.current_h, 1080)
+FULLSCREEN_MODE = False  # Use windowed mode to avoid overflow
 
 SIGNATURE_RECT_WIDTH = 900
 SIGNATURE_RECT_HEIGHT = 250
@@ -32,7 +36,7 @@ TYPED_SIGNATURE_TEXT = ""
 TYPED_SIGNATURE_RELATIVE_HEIGHT = 0.55
 TYPED_SIGNATURE_COLOUR = (255, 255, 255)
 
-FRAME_IMAGE_PATH = "sat_robo.png"
+FRAME_IMAGE_PATH = "sat robo-semi final.png"
 BACKGROUND_IMAGE_PATH = "back.jpg"
 COUNTDOWN_FOLDER = "countdown_images"
 EXCEL_URL_SHEET = "Satpic.xlsx"
@@ -277,7 +281,10 @@ def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_f
 # ---------- Pygame Signature pad ----------
 def pygame_signature_rect():
     pygame.init()
-    flags = pygame.FULLSCREEN if FULLSCREEN_MODE else 0
+    if FULLSCREEN_MODE:
+        flags = pygame.NOFRAME
+    else:
+        flags = 0
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
     pygame.display.set_caption("Sign your signature")
     clock = pygame.time.Clock()
@@ -391,15 +398,18 @@ def create_gradient_surface(w, h, top, bottom):
 
 
 
-def preload_countdown_images(folder=COUNTDOWN_FOLDER, scale=0.4):
+def preload_countdown_images(folder=COUNTDOWN_FOLDER, scale=1.5):
+    """Load countdown images with larger scale for better visibility"""
     images = {}
     for fname in ("3.png", "2.png", "1.png"):
         path = os.path.join(folder, fname)
         if os.path.exists(path):
             img = cv2.imread(path, cv2.IMREAD_UNCHANGED)
             if img is not None:
+                # Scale up for better visibility (577x433 -> ~865x650)
                 img = cv2.resize(img, (int(img.shape[1]*scale), int(img.shape[0]*scale)), cv2.INTER_AREA)
                 images[fname] = img
+                print(f"Loaded countdown image: {fname} - size: {img.shape}")
     return images
 
 
@@ -450,7 +460,10 @@ def display_signed_photo_with_button(signed_photo_path: str, duration: int = 4):
     img = resize_frame_letterbox(img, DISPLAY_WIDTH, DISPLAY_HEIGHT)
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     pygame.init()
-    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
+    if FULLSCREEN_MODE:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+    else:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("Your Signed Photo")
     img_surf = pygame.surfarray.make_surface(img_rgb.swapaxes(0, 1))
     start_t = time.time()
@@ -474,7 +487,10 @@ def display_signed_photo_with_button(signed_photo_path: str, duration: int = 4):
 def display_qr_code_with_button(qr_path):
     pygame.init()
     qr_img = pygame.image.load(qr_path)
-    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN)
+    if FULLSCREEN_MODE:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+    else:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("QR Code")
     btn_w, btn_h = 200, 60
     btn_rect = pygame.Rect((DISPLAY_WIDTH - btn_w) // 2, DISPLAY_HEIGHT - 100, btn_w, btn_h)
@@ -513,48 +529,169 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
 
     countdown_imgs = preload_countdown_images()
     pygame.init()
-    screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN if FULLSCREEN_MODE else 0)
+    # Use NOFRAME for borderless fullscreen window (more compatible than FULLSCREEN)
+    if FULLSCREEN_MODE:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+    else:
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("Live Camera Feed")
     clock = pygame.time.Clock()
+
+    # Load background image
+    if os.path.exists(BACKGROUND_IMAGE_PATH):
+        bg_img = pygame.image.load(BACKGROUND_IMAGE_PATH)
+        bg_img = pygame.transform.scale(bg_img, (DISPLAY_WIDTH, DISPLAY_HEIGHT))
+        print(f"Background image loaded: {BACKGROUND_IMAGE_PATH}")
+    else:
+        bg_img = create_gradient_surface(DISPLAY_WIDTH, DISPLAY_HEIGHT, (15, 23, 42), (25, 40, 70))
+        print("Background image not found, using gradient")
+
+    # Define camera preview area (centered for the white rectangle in background)
+    # For 1920x1080 display - center the preview nicely
+    preview_width = 1100
+    preview_height = 650
+    preview_x = (DISPLAY_WIDTH - preview_width) // 2
+    preview_y = (DISPLAY_HEIGHT - preview_height) // 2  # Perfect center
+    camera_preview_rect = pygame.Rect(preview_x, preview_y, preview_width, preview_height)
+    print(f"Camera preview area: x={preview_x}, y={preview_y}, w={preview_width}, h={preview_height}")
+    
+    # Capture button (centered at bottom)
+    capture_btn_rect = pygame.Rect(DISPLAY_WIDTH // 2 - 150, DISPLAY_HEIGHT - 150, 300, 70)
+    font_btn = pygame.font.Font(None, 48)
+    
+    # Debug: Check countdown images
+    print(f"Countdown images loaded: {list(countdown_imgs.keys())}")
 
     inactivity_timeout = 4  # seconds for signature inactivity skip
     display_signed_duration = 4  # seconds to show signed or framed photo before QR
 
     while True:
-        # --- Auto countdown and capture ---
-        for fname in ("3.png", "2.png", "1.png"):
+        # --- Show live camera feed with capture button ---
+        capture_clicked = False
+        print("\nWAITING FOR USER - Click CAPTURE button to take photo")
+        print(f"   Camera preview area: ({preview_x}, {preview_y}) {preview_width}x{preview_height}")
+        print(f"   Capture button: {capture_btn_rect}")
+        
+        while not capture_clicked:
+            for ev in pygame.event.get():
+                if ev.type == pygame.QUIT:
+                    print("User quit")
+                    return
+                if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
+                    print("ESC pressed")
+                    return
+                if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
+                    mouse_x, mouse_y = pygame.mouse.get_pos()
+                    if capture_btn_rect.collidepoint((mouse_x, mouse_y)):
+                        print(f"CAPTURE clicked at ({mouse_x}, {mouse_y})")
+                        capture_clicked = True
+                    else:
+                        print(f"   Click at ({mouse_x}, {mouse_y}) - not on button")
+
+            # Draw background first
+            screen.blit(bg_img, (0, 0))
+            
+            # Get live frame
+            frame = get_latest_frame()
+            if frame is not None:
+                # Resize frame to fit camera preview area
+                frame_resized = resize_frame_without_stretch(frame, camera_preview_rect.width, camera_preview_rect.height)
+                frame_rgb = cv2.cvtColor(frame_resized, cv2.COLOR_BGR2RGB)
+                frame_surf = pygame.surfarray.make_surface(frame_rgb.swapaxes(0, 1))
+                
+                # Draw frame in camera preview area
+                screen.blit(frame_surf, camera_preview_rect)
+            else:
+                # Draw placeholder if no frame
+                pygame.draw.rect(screen, (50, 50, 50), camera_preview_rect)
+                no_feed_font = pygame.font.Font(None, 36)
+                text = no_feed_font.render("Waiting for camera feed...", True, (200, 200, 200))
+                text_rect = text.get_rect(center=camera_preview_rect.center)
+                screen.blit(text, text_rect)
+            
+            # Draw white border around preview area for visibility
+            pygame.draw.rect(screen, (255, 255, 255), camera_preview_rect, 3)
+            
+            # Draw capture button
+            mouse_pos = pygame.mouse.get_pos()
+            hover = capture_btn_rect.collidepoint(mouse_pos)
+            draw_button(screen, capture_btn_rect, "CAPTURE", font_btn, hover)
+                
+            pygame.display.flip()
+            clock.tick(60)
+            
+        # --- Countdown and capture ---
+        print("\n=== STARTING COUNTDOWN ===")
+        countdown_font = pygame.font.Font(None, 120)  # Large font for countdown text
+        for idx, fname in enumerate(["3.png", "2.png", "1.png"]):
+            countdown_num = str(3 - idx)  # "3", "2", "1"
+            print(f"Countdown: {countdown_num}")
             start = time.time()
-            while time.time() - start < 0.8:
+            while time.time() - start < 1.0:  # 1 second per countdown image
+                # Handle events to prevent freezing
+                for ev in pygame.event.get():
+                    if ev.type == pygame.QUIT:
+                        return
+                    if ev.type == pygame.KEYDOWN and ev.key == pygame.K_ESCAPE:
+                        return
+                
                 fr2 = get_latest_frame()
                 if fr2 is None:
                     continue
 
-                fr2 = resize_frame_without_stretch(fr2, DISPLAY_WIDTH, DISPLAY_HEIGHT)
+                # Draw background
+                screen.blit(bg_img, (0, 0))
+                
+                # Resize frame to fit camera preview
+                fr2_resized = resize_frame_without_stretch(fr2, camera_preview_rect.width, camera_preview_rect.height)
 
+                # Overlay countdown on frame
                 if fname in countdown_imgs:
-                    h, w = fr2.shape[:2]
+                    h, w = fr2_resized.shape[:2]
                     ci = countdown_imgs[fname]
                     ch, cw = ci.shape[:2]
                     x1 = (w - cw) // 2
                     y1 = (h - ch) // 2
-                    fr2 = blend_countdown_overlay(fr2, ci, x1, x1 + cw, y1, y1 + ch)
+                    fr2_resized = blend_countdown_overlay(fr2_resized, ci, x1, x1 + cw, y1, y1 + ch)
+                else:
+                    print(f"WARNING: Countdown image {fname} not found in loaded images")
 
-                fr2_rgb = cv2.cvtColor(fr2, cv2.COLOR_BGR2RGB)
+                fr2_rgb = cv2.cvtColor(fr2_resized, cv2.COLOR_BGR2RGB)
                 surf2 = pygame.surfarray.make_surface(fr2_rgb.swapaxes(0, 1))
-                screen.blit(surf2, (0, 0))
+                screen.blit(surf2, camera_preview_rect)
+                
+                # Draw white border around preview during countdown
+                pygame.draw.rect(screen, (255, 255, 255), camera_preview_rect, 5)  # Thicker border
+                
+                # Also draw countdown number as text overlay (backup if PNG not visible)
+                countdown_text = countdown_font.render(countdown_num, True, (255, 255, 0))
+                countdown_text_rect = countdown_text.get_rect(center=camera_preview_rect.center)
+                # Draw text shadow for better visibility
+                shadow_text = countdown_font.render(countdown_num, True, (0, 0, 0))
+                shadow_rect = countdown_text_rect.copy()
+                shadow_rect.x += 4
+                shadow_rect.y += 4
+                screen.blit(shadow_text, shadow_rect)
+                screen.blit(countdown_text, countdown_text_rect)
+                
                 pygame.display.flip()
                 clock.tick(60)
 
         # Capture photo
+        print("SNAP! Capturing photo...")
         photo = get_latest_frame()
         if photo is None:
-            print("Capture failed: no frame available")
+            print("ERROR: Capture failed: no frame available")
             return  # or break
 
         counter += 1
         photo_path = os.path.join(photos_dir, f"{counter}.jpg")
         cv2.imwrite(photo_path, photo)
+        print(f"Photo saved: {photo_path}")
+        
+        print("Creating framed photo...")
         framed = compose_photo_with_frame(counter, photo_path, frame_path)
+        print(f"Framed photo created: {framed}")
 
         # Signature capture with inactivity timeout
         sig_img = None
@@ -562,7 +699,10 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
         def pygame_signature_with_timeout(timeout=4):
             """Signature capture with automatic save on inactivity timeout"""
             pygame.init()
-            flags = pygame.FULLSCREEN if FULLSCREEN_MODE else 0
+            if FULLSCREEN_MODE:
+                flags = pygame.NOFRAME
+            else:
+                flags = 0
             screen_sig = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
             pygame.display.set_caption("Sign your signature")
             clock_sig = pygame.time.Clock()
@@ -697,28 +837,37 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
 # ---------- Main ----------
 def main():
     global running
-    print("Starting Photo Booth…")
+    print("="*70)
+    print("STARTING PHOTO BOOTH")
+    print("="*70)
     print(f"Display resolution: {DISPLAY_WIDTH}x{DISPLAY_HEIGHT} (fullscreen={FULLSCREEN_MODE})")
     print(f"Socket URL: {SOCKET_URL}")
+    print(f"Background: {BACKGROUND_IMAGE_PATH}")
+    print(f"Frame: {FRAME_IMAGE_PATH}")
+    print(f"Countdown folder: {COUNTDOWN_FOLDER}")
     
     pygame.init()
     
     # Start ZMQ frame receiver thread
-    print("Starting socket frame receiver thread...")
+    print("\nStarting socket frame receiver thread...")
     receiver_thread = threading.Thread(target=zmq_frame_receiver, daemon=True)
     receiver_thread.start()
     
     # Wait a bit for connection to be established
+    print("Waiting for connection...")
     time.sleep(2)
     
     # Go directly to live feed
     print("Starting live feed...")
+    print("="*70)
     live_video_capture_and_workflow()
     
     # Cleanup
     running = False
     receiver_thread.join(timeout=2)
+    print("\n" + "="*70)
     print("Photo Booth closed.")
+    print("="*70)
     pygame.quit()
 
 

@@ -4,14 +4,25 @@ import threading
 import time
 import math
 import cv2
-from kaira_core import KAIRACore 
+import os
+
+# Skip heavy imports in demo mode
+if os.environ.get('KAIRA_DEMO_MODE') != '1':
+    from kaira_core import KAIRACore
+else:
+    KAIRACore = None  # Type hint only
+
 # Camera service integration (lightweight live-preview)
 from camera_service import demo as cam_demo
 
 class KAIRAUI:
-    def __init__(self, core: KAIRACore):
+    def __init__(self, core):
         self.core = core
         pygame.init()
+        
+        # Auto-start camera services
+        self.camera_services_started = False
+        self.start_camera_services()
         
         # Screen setup
         self.screen = pygame.display.set_mode((1280, 720))
@@ -50,10 +61,10 @@ class KAIRAUI:
         self.normalized_amplitude = 0.0
         self.listening_state = 'WAITING'
 
-        # --- Add a microphone button ---
-        self.mic_button_rect = pygame.Rect(self.screen_width - 150, self.screen_height - 150, 100, 50)
+        # --- Add a microphone button (top right corner) ---
+        self.mic_button_rect = pygame.Rect(self.screen_width - 180, 20, 150, 60)
         self.mic_button_color = (0, 208, 255)  # Bright blue
-        self.mic_button_text = pygame.font.SysFont("Arial", 20).render("Mic", True, (255, 255, 255))
+        self.mic_button_text = pygame.font.SysFont("Arial", 22, bold=True).render("🎤 TALK", True, (255, 255, 255))
 
         # --- Scrollable content with visible scrollbar ---
         # Two-page layout: KAIRA dashboard (page 1) + Camera service (page 2)
@@ -294,75 +305,103 @@ class KAIRAUI:
 
     def draw_camera_page(self, surface):
         """Draw the camera service page (second page, shown when scrolled down)."""
-        # Dark gradient background
-        surface.fill((15, 20, 30))
+        # Dark background
+        surface.fill((10, 15, 25))
         
         # Title
         title_font = pygame.font.SysFont("Arial", 48, bold=True)
-        title = title_font.render("📷 CAMERA SERVICE", True, (100, 180, 255))
-        surface.blit(title, (self.screen_width // 2 - title.get_width() // 2, 100))
+        title = title_font.render("📷 CAMERA SERVICE", True, (0, 220, 255))
+        surface.blit(title, (self.screen_width // 2 - title.get_width() // 2, 30))
         
-        # Description
-        desc_font = pygame.font.SysFont("Arial", 24)
-        desc = desc_font.render("Photo Booth with Countdown, Signature & QR Code", True, (150, 150, 150))
-        surface.blit(desc, (self.screen_width // 2 - desc.get_width() // 2, 170))
+        # Load and display 4 button images in 2x2 grid
+        button_images = [
+            "camera_service/Icons/about sat buttton button.png",
+            "camera_service/Icons/about thapar button blue.png",
+            "camera_service/Icons/about the team button blue.png",
+            "camera_service/Icons/About Kaira button blue.png",
+        ]
         
-        # Launch button
-        btn_w, btn_h = 400, 80
-        btn_x = (self.screen_width - btn_w) // 2
-        btn_y = self.screen_height // 2 - 40
-        btn_rect = pygame.Rect(btn_x, btn_y, btn_w, btn_h)
+        # Button layout - scaled down to fit in UI, more dispersed, centered vertically
+        btn_scale_width = 350
+        btn_scale_height = 150
+        spacing_h = 120  # Increased horizontal spacing
+        spacing_v = 80   # Increased vertical spacing
+        
+        # Calculate total height and center vertically
+        total_height = (btn_scale_height * 2) + spacing_v
+        start_y = (self.screen_height - total_height) // 2 + 20  # Center vertically with slight offset
+        
+        # Calculate positions for 2x2 grid
+        total_width = (btn_scale_width * 2) + spacing_h
+        start_x = (self.screen_width - total_width) // 2
+        
+        self.camera_icon_buttons = []
+        
+        for i, img_path in enumerate(button_images):
+            # Calculate position (2x2 grid)
+            row = i // 2
+            col = i % 2
+            x = start_x + col * (btn_scale_width + spacing_h)
+            y = start_y + row * (btn_scale_height + spacing_v)
+            
+            try:
+                # Load and scale image
+                img = pygame.image.load(img_path).convert_alpha()
+                img = pygame.transform.smoothscale(img, (btn_scale_width, btn_scale_height))
+                
+                # Draw image
+                surface.blit(img, (x, y))
+                
+            except Exception as e:
+                # Fallback if image not found
+                pygame.draw.rect(surface, (30, 40, 60), pygame.Rect(x, y, btn_scale_width, btn_scale_height), border_radius=10)
+                pygame.draw.rect(surface, (0, 180, 255), pygame.Rect(x, y, btn_scale_width, btn_scale_height), 2, border_radius=10)
+            
+            # Store rect for click detection
+            rect = pygame.Rect(x, y, btn_scale_width, btn_scale_height)
+            self.camera_icon_buttons.append(rect)
+        
+        # Center camera button (circular) with camera icon image
+        center_x = self.screen_width // 2
+        center_y = start_y + (total_height // 2)  # Perfect center between the 4 buttons
+        camera_radius = 80
         
         mouse_pos = pygame.mouse.get_pos()
-        # Adjust mouse pos for scroll offset
-        adjusted_mouse_y = mouse_pos[1] + self.scroll_y
-        hover = btn_rect.collidepoint(mouse_pos[0], adjusted_mouse_y - self.screen_height)
+        adjusted_mouse_y = mouse_pos[1] + self.scroll_y - self.screen_height
+        dist_to_center = ((mouse_pos[0] - center_x) ** 2 + (adjusted_mouse_y - center_y) ** 2) ** 0.5
+        hover = dist_to_center <= camera_radius
         
-        # Draw button with gradient
+        # Draw camera button background (white/light gray)
         if hover:
-            btn_color_top = (70, 140, 255)
-            btn_color_bottom = (50, 100, 200)
+            pygame.draw.circle(surface, (255, 255, 255), (center_x, center_y), camera_radius + 5)
+            pygame.draw.circle(surface, (240, 240, 240), (center_x, center_y), camera_radius)
         else:
-            btn_color_top = (50, 120, 220)
-            btn_color_bottom = (30, 80, 160)
+            pygame.draw.circle(surface, (220, 220, 220), (center_x, center_y), camera_radius)
         
-        # Gradient fill
-        for y in range(btn_h):
-            ratio = y / btn_h
-            r = int(btn_color_bottom[0] * ratio + btn_color_top[0] * (1 - ratio))
-            g = int(btn_color_bottom[1] * ratio + btn_color_top[1] * (1 - ratio))
-            b = int(btn_color_bottom[2] * ratio + btn_color_top[2] * (1 - ratio))
-            pygame.draw.line(surface, (r, g, b), (btn_x, btn_y + y), (btn_x + btn_w, btn_y + y))
+        pygame.draw.circle(surface, (0, 0, 0), (center_x, center_y), camera_radius, 4)
         
-        # Button border
-        pygame.draw.rect(surface, (100, 180, 255), btn_rect, 3, border_radius=15)
+        # Load and draw camera icon image
+        try:
+            camera_icon = pygame.image.load("camera_service/Icons/camera_icon.png").convert_alpha()
+            icon_size = int(camera_radius * 1.2)
+            camera_icon = pygame.transform.smoothscale(camera_icon, (icon_size, icon_size))
+            surface.blit(camera_icon, (center_x - icon_size // 2, center_y - icon_size // 2))
+        except:
+            # Fallback to emoji if image not found
+            cam_font = pygame.font.SysFont("Arial", 42, bold=True)
+            cam_text = cam_font.render("📷", True, (0, 0, 0))
+            surface.blit(cam_text, (center_x - cam_text.get_width() // 2, center_y - cam_text.get_height() // 2))
         
-        # Button text
-        btn_font = pygame.font.SysFont("Arial", 36, bold=True)
-        btn_text = btn_font.render("LAUNCH PHOTO BOOTH", True, (255, 255, 255))
-        surface.blit(btn_text, (btn_x + btn_w // 2 - btn_text.get_width() // 2, btn_y + btn_h // 2 - btn_text.get_height() // 2))
+        # Store button for click detection
+        self.camera_launch_btn = pygame.Rect(center_x - camera_radius, center_y - camera_radius, 
+                                             camera_radius * 2, camera_radius * 2)
         
-        # Store button rect for click detection (in screen coordinates when page 2 is visible)
-        self.camera_launch_btn = btn_rect
-        
-        # Instructions
-        inst_font = pygame.font.SysFont("Arial", 20)
-        instructions = [
-            "✓ Automatic countdown timer",
-            "✓ Custom photo frame overlay",
-            "✓ Digital signature capture",
-            "✓ QR code generation",
-        ]
-        y_offset = btn_y + btn_h + 60
-        for inst in instructions:
-            inst_surf = inst_font.render(inst, True, (120, 200, 120))
-            surface.blit(inst_surf, (self.screen_width // 2 - inst_surf.get_width() // 2, y_offset))
-            y_offset += 35
-        
-        # Note at bottom
-        note_font = pygame.font.SysFont("Arial", 18, italic=True)
-        note = note_font.render("Note: Ensure camera services are running (launch_camera_services.py)", True, (100, 100, 100))
-        surface.blit(note, (self.screen_width // 2 - note.get_width() // 2, self.screen_height - 50))
+        # Footer
+        footer_y = self.screen_height - 40
+        footer_font = pygame.font.SysFont("Arial", 16, italic=True)
+        footer_text = "💡 Scroll up or press UP arrow to return • Click icons above for information"
+        footer_surf = footer_font.render(footer_text, True, (100, 120, 140))
+        surface.blit(footer_surf, (self.screen_width // 2 - footer_surf.get_width() // 2, footer_y))
 
     def get_scrollbar_rect(self):
         """Calculate scrollbar rectangle."""
@@ -396,6 +435,67 @@ class KAIRAUI:
         
         pygame.draw.rect(self.screen, color, scrollbar_rect, border_radius=6)
     
+    def start_camera_services(self):
+        """Auto-start camera services (serve_camera.py and camera_recv.py) on UI launch"""
+        import subprocess
+        import sys
+        import os
+        
+        if self.camera_services_started:
+            return
+        
+        try:
+            print("\n" + "="*70)
+            print("STARTING CAMERA SERVICES")
+            print("="*70)
+            
+            # Get the main KAIRA directory
+            kaira_dir = os.path.dirname(__file__)
+            
+            # Check if venv python exists
+            venv_python = os.path.join(kaira_dir, '.venv', 'Scripts', 'python.exe')
+            if os.path.exists(venv_python):
+                python_exe = venv_python
+                print(f"Using venv Python: {python_exe}")
+            else:
+                python_exe = sys.executable
+                print(f"Using system Python: {python_exe}")
+            
+            # Start serve_camera.py (WebRTC server on port 8081)
+            serve_camera_path = os.path.join(kaira_dir, 'serve_camera.py')
+            if os.path.exists(serve_camera_path):
+                subprocess.Popen(
+                    [python_exe, 'serve_camera.py'],
+                    cwd=kaira_dir,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                )
+                print("✅ serve_camera.py started (WebRTC on port 8081)")
+                time.sleep(2)  # Give it time to start
+            else:
+                print(f"⚠️ serve_camera.py not found at {serve_camera_path}")
+            
+            # Start camera_recv.py (ZMQ publisher on port 5555)
+            camera_recv_path = os.path.join(kaira_dir, 'camera_recv.py')
+            if os.path.exists(camera_recv_path):
+                subprocess.Popen(
+                    [python_exe, 'camera_recv.py'],
+                    cwd=kaira_dir,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                )
+                print("✅ camera_recv.py started (ZMQ publisher on port 5555)")
+                time.sleep(1)
+            else:
+                print(f"⚠️ camera_recv.py not found at {camera_recv_path}")
+            
+            self.camera_services_started = True
+            print("="*70)
+            print("CAMERA SERVICES READY")
+            print("="*70 + "\n")
+            
+        except Exception as e:
+            print(f"❌ Error starting camera services: {e}")
+            print("You can manually start them with: python start_camera_services.py")
+
     def launch_camera_service(self):
         """Launch the camera service photo booth in a separate process"""
         import subprocess
@@ -403,11 +503,13 @@ class KAIRAUI:
         import os
         
         try:
-            # Get the path to camera_service/demo.py
-            demo_path = os.path.join(os.path.dirname(__file__), 'camera_service', 'demo.py')
+            # Get the path to camera_service directory
+            camera_service_dir = os.path.join(os.path.dirname(__file__), 'camera_service')
+            demo_path = os.path.join(camera_service_dir, 'demo.py')
             
-            # Launch in separate process (non-blocking)
-            subprocess.Popen([sys.executable, demo_path], 
+            # Launch in separate process (non-blocking) with camera_service as working directory
+            subprocess.Popen([sys.executable, 'demo.py'], 
+                           cwd=camera_service_dir,
                            creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
             
             print("✅ Camera service launched successfully!")
@@ -415,7 +517,7 @@ class KAIRAUI:
             
         except Exception as e:
             print(f"❌ Error launching camera service: {e}")
-            print("Make sure camera services are running (launch_camera_services.py)")
+            print("Make sure camera services are running (start_camera_services.py)")
     
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button."""

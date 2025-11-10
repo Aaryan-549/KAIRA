@@ -41,6 +41,11 @@ SERVICES = [
 
 def get_python_executable():
     """Get the current Python executable path"""
+    # Check if we have a virtual environment
+    venv_python = os.path.join(os.path.dirname(__file__), '.venv', 'Scripts', 'python.exe')
+    if os.path.exists(venv_python):
+        print(f"🐍 Using virtual environment Python: {venv_python}")
+        return venv_python
     return sys.executable
 
 def launch_service_windows(service):

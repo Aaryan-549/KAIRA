@@ -173,19 +173,20 @@ def prompt_receiver_worker(loop, publisher):
         try:
             data = socket.recv_json()
             prompt = data.get("prompt")
-            
+            conversation_history = data.get("conversation_history", [])  # NEW: Get conversation history
+
             global active_data_channel
-            
+
             if prompt:
-                logger.info("Building dynamic context for new prompt...")
-                
-                recognized_person = get_current_person() 
+                logger.info(f"Building dynamic context for new prompt (conversation: {len(conversation_history)} messages)...")
+
+                recognized_person = get_current_person()
                 person_identity = recognized_person.get("identity", "Unknown")
                 logger.info(f"Recognized person: {person_identity}")
 
                 additional_context = load_context_files(prompt, person_identity)
                 base_context = build_conversation_context(recognized_person)
-                
+
                 final_system_instruction = base_context
                 if additional_context:
                     final_system_instruction += f"\n\n[Additional Context]\n{additional_context}"
@@ -194,10 +195,10 @@ def prompt_receiver_worker(loop, publisher):
                     logger.warning("Received prompt via ZMQ, waiting for active data channel...")
                     time.sleep(0.1)
 
-                logger.info(f"Sending prompt to Gemini: {prompt[:50]}...")
-                
+                logger.info(f"Sending prompt to Gemini: {prompt[:50]}... (with {len(conversation_history)} history messages)")
+
                 asyncio.run_coroutine_threadsafe(
-                    run_gemini_session(prompt, final_system_instruction, active_data_channel, publisher), 
+                    run_gemini_session(prompt, final_system_instruction, conversation_history, active_data_channel, publisher),
                     loop
                 )
 
@@ -205,8 +206,8 @@ def prompt_receiver_worker(loop, publisher):
             logger.error(f"Error in prompt_receiver_worker: {e}")
 
 # --- Async Gemini Session Handler ---
-async def run_gemini_session(prompt, system_instruction, channel, publisher):
-    logger.info("Connecting to Gemini for new prompt...") 
+async def run_gemini_session(prompt, system_instruction, conversation_history, channel, publisher):
+    logger.info("Connecting to Gemini for new prompt...")
     try:
         dynamic_genai_config = {
           "response_modalities": ["AUDIO"],
@@ -217,7 +218,25 @@ async def run_gemini_session(prompt, system_instruction, channel, publisher):
           },
         }
         async with client.aio.live.connect(model=model, config=dynamic_genai_config) as session: #type: ignore
-            logger.info("Gemini connected. Sending prompt.")
+            logger.info("Gemini connected.")
+
+            # 💬 Send conversation history first (if any)
+            if conversation_history:
+                logger.info(f"Sending conversation history ({len(conversation_history)} messages)...")
+                for msg in conversation_history:
+                    role = msg['role']  # 'user' or 'assistant'
+                    text = msg['text']
+
+                    # Convert 'assistant' to 'model' for Gemini API
+                    gemini_role = 'model' if role == 'assistant' else 'user'
+
+                    await session.send_client_content(
+                        turns={"role": gemini_role, "parts": [{"text": text}]},
+                        turn_complete=True
+                    )
+
+            # Now send the current prompt
+            logger.info(f"Sending current prompt: {prompt[:50]}...")
             await session.send_client_content(
                 turns={"role": "user", "parts": [{"text": prompt}]},
                 turn_complete=True

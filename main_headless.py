@@ -65,19 +65,28 @@ class HeadlessKAIRA:
                 # Check for state changes and publish updates
                 if current_state.get('display_text') != last_state.get('display_text'):
                     text = current_state['display_text']
-                    logger.info(f"Publishing user_transcript: {text}")
-                    self.publish_state('user_transcript', {'text': text})
+                    is_final = current_state.get('is_final_sentence', False)
+                    logger.info(f"Publishing user_transcript: {text} (final={is_final})")
+                    self.publish_state('user_transcript', {'text': text, 'is_final': is_final})
 
                 if current_state.get('kaira_response_text') != last_state.get('kaira_response_text'):
                     text = current_state['kaira_response_text']
-                    logger.info(f"Publishing ai_response: {text[:50]}...")
-                    self.publish_state('ai_response', {'text': text})
+                    # Check if this is the final response (is_kaira_speaking just turned False)
+                    is_final = (last_state.get('is_kaira_speaking', False) and not current_state.get('is_kaira_speaking', False))
+                    logger.info(f"Publishing ai_response: {text[:50]}... (final={is_final})")
+                    self.publish_state('ai_response', {'text': text, 'is_final': is_final})
                     last_ai_response_time = time.time()  # Update last chunk time
 
                 if current_state.get('normalized_amplitude') != last_state.get('normalized_amplitude'):
                     self.publish_state('audio_amplitude', {
                         'amplitude': current_state['normalized_amplitude']
                     })
+
+                # NEW: Publish conversation_active state
+                if current_state.get('conversation_active') != last_state.get('conversation_active'):
+                    is_active = current_state.get('conversation_active', False)
+                    logger.info(f"Publishing conversation_active: {is_active}")
+                    self.publish_state('conversation_active', {'active': is_active})
 
                 # TIMEOUT CHECK: Force clear is_kaira_speaking if stuck
                 is_speaking = current_state.get('is_kaira_speaking')

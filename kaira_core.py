@@ -30,10 +30,14 @@ class KAIRACore:
             'is_kaira_speaking': False,
             'last_sentence_time': 0,
             'listening_state': 'WAITING',
+            'conversation_active': False,  # NEW: Track if in conversation mode
+            'conversation_history': [],     # NEW: List of {role: 'user'/'assistant', text: '...'}
         }
         self.state_lock = threading.Lock()
         self.ai_response_timeout = 3.0  # 3 seconds
         self.ai_response_start_time = 0
+        self.conversation_timeout = 10.0  # NEW: 10 seconds of inactivity ends conversation
+        self.last_user_input_time = 0     # NEW: Track last user input for timeout
         
         # --- Audio Settings ---
         self.chunk = 2048
@@ -67,7 +71,13 @@ class KAIRACore:
         self.transcription_sub.subscribe(b"ai_transcription")
         
         self.transcription_thread = threading.Thread(
-            target=self._transcription_subscriber_worker, 
+            target=self._transcription_subscriber_worker,
+            daemon=True
+        )
+
+        # --- Conversation Timeout Monitor ---
+        self.timeout_monitor_thread = threading.Thread(
+            target=self._conversation_timeout_monitor,
             daemon=True
         )
         
@@ -110,6 +120,44 @@ class KAIRACore:
             self.playback_stream.close()
         logger.info("Audio playback worker stopped.")
 
+    def _conversation_timeout_monitor(self):
+        """Monitor for conversation inactivity timeout"""
+        logger.info("Conversation timeout monitor started")
+        while self.is_listening:
+            try:
+                time.sleep(1.0)  # Check every second
+
+                with self.state_lock:
+                    if self.state['conversation_active']:
+                        # Check if we're waiting for user input (not recording, not speaking, not processing)
+                        is_waiting_for_user = (
+                            not self.is_recording and
+                            not self.state['is_kaira_speaking'] and
+                            self.state['listening_state'] == 'WAITING'
+                        )
+
+                        if is_waiting_for_user and self.last_user_input_time > 0:
+                            time_since_last_input = time.time() - self.last_user_input_time
+
+                            if time_since_last_input >= self.conversation_timeout:
+                                logger.info(f"⏱️ Conversation timeout ({self.conversation_timeout}s) - ending conversation")
+                                self._end_conversation()
+
+            except Exception as e:
+                logger.error(f"Error in conversation timeout monitor: {e}")
+
+        logger.info("Conversation timeout monitor stopped")
+
+    def _end_conversation(self):
+        """End the conversation session (call with state_lock held)"""
+        logger.info("🛑 Ending conversation session")
+        self.state['conversation_active'] = False
+        self.state['conversation_history'] = []
+        self.last_user_input_time = 0
+        self.state['display_text'] = ""
+        self.state['kaira_response_text'] = ""
+        self.state['listening_state'] = 'WAITING'
+
     def _transcription_subscriber_worker(self):
         """Listens for AI text and updates the state."""
         logger.info(f"Listening for AI transcriptions on {AI_TRANSCRIPTION_SUB_URL}")
@@ -145,9 +193,30 @@ class KAIRACore:
                             self.state['kaira_response_text'] += text_chunk
                         elif data['type'] == 'final':
                             logger.info("🤖 AI finished speaking - setting is_kaira_speaking=False")
+
+                            # Add AI response to conversation history
+                            if self.state['conversation_active'] and self.state['kaira_response_text']:
+                                self.state['conversation_history'].append({
+                                    'role': 'assistant',
+                                    'text': self.state['kaira_response_text']
+                                })
+                                logger.info(f"Added AI response to conversation history. Total messages: {len(self.state['conversation_history'])}")
+
                             self.state['is_kaira_speaking'] = False
                             self.state['listening_state'] = 'WAITING'
                             self.state['last_sentence_time'] = time.time()
+
+                            # 🎯 AUTO-LISTEN: If in conversation mode, automatically start listening again
+                            if self.state['conversation_active']:
+                                logger.info("💬 Conversation mode: Auto-starting recording for next user input")
+                                self.last_user_input_time = time.time()  # Reset timeout timer
+
+                    # Auto-start recording after releasing lock (to avoid deadlock)
+                    if data.get('type') == 'final':
+                        with self.state_lock:
+                            if self.state['conversation_active']:
+                                # Delay slightly to let audio finish
+                                threading.Timer(0.5, self._auto_start_recording).start()
             except zmq.Again:
                 # No message available, continue to next iteration (allows timeout check)
                 continue
@@ -224,7 +293,7 @@ class KAIRACore:
 
         # 🔴 STOP COMMAND via STT (works even in middle of speech)
         if "stop kaira" in normalized:
-            logger.info("🛑 'Stop Kaira' detected in speech — halting listening.")
+            logger.info("🛑 'Stop Kaira' detected in speech — ending conversation.")
             with self.state_lock:
                 self.state['display_text'] = ""
                 self.state['is_final_sentence'] = True
@@ -232,6 +301,9 @@ class KAIRACore:
                 self.state['is_kaira_speaking'] = False
                 self.state['kaira_response_text'] = ""
                 self.is_recording = False
+                # End conversation mode
+                if self.state['conversation_active']:
+                    self._end_conversation()
             return
 
         # 🧠 Normal real-time text handling during active listening
@@ -255,10 +327,28 @@ class KAIRACore:
             self.state['kaira_response_text'] = ""
             self.ai_response_start_time = time.time()
 
-        # Send prompt to AI
+            # 💬 Add user message to conversation history
+            if self.state['conversation_active']:
+                self.state['conversation_history'].append({
+                    'role': 'user',
+                    'text': text
+                })
+                logger.info(f"Added user message to conversation history. Total messages: {len(self.state['conversation_history'])}")
+
+            # Update last input time for timeout tracking
+            self.last_user_input_time = time.time()
+
+            # Prepare payload with conversation history
+            conversation_history = self.state['conversation_history'].copy() if self.state['conversation_active'] else []
+
+        # Send prompt to AI (with conversation history if in conversation mode)
         try:
             logger.info(f"Sending prompt to AI: '{text}'")
-            payload = {"prompt": text, "timestamp": time.time()}
+            payload = {
+                "prompt": text,
+                "timestamp": time.time(),
+                "conversation_history": conversation_history  # NEW: Send full history
+            }
             self.prompt_pusher.send_json(payload)
         except Exception as e:
             logger.error(f"Failed to send prompt via ZMQ: {e}")
@@ -270,6 +360,23 @@ class KAIRACore:
         self.stop_recording()
 
     # --- Recording Control Methods ---
+    def _auto_start_recording(self):
+        """Auto-start recording in conversation mode (called from timer)"""
+        with self.state_lock:
+            if not self.state['conversation_active']:
+                return  # Conversation ended, don't auto-start
+
+            if self.state['is_kaira_speaking'] or self.is_recording or self.state['listening_state'] == 'PROCESSING':
+                logger.warning("⛔ Auto-start blocked: Still busy")
+                return
+
+            logger.info("🔄 Auto-starting recording in conversation mode")
+            self.is_recording = True
+            self.state['listening_state'] = 'LISTENING'
+            self.state['display_text'] = "..."
+            self.state['is_final_sentence'] = False
+            self.state['kaira_response_text'] = ""
+
     def start_recording(self):
         """Starts recording with guard clause to prevent interruption"""
         with self.state_lock:
@@ -282,6 +389,13 @@ class KAIRACore:
                 elif self.state['listening_state'] == 'PROCESSING':
                     logger.warning("⛔ Input blocked: Still processing your last request.")
                 return
+
+            # 💬 START CONVERSATION MODE on wake word
+            if not self.state['conversation_active']:
+                logger.info("🎯 Starting conversation mode (wake word detected)")
+                self.state['conversation_active'] = True
+                self.state['conversation_history'] = []
+                self.last_user_input_time = time.time()
 
             logger.info("🎤 Wake Word DETECTED: Recording START")
             logger.debug(f"State transition: listening_state={self.state['listening_state']} -> LISTENING, is_recording={self.is_recording} -> True")
@@ -317,13 +431,15 @@ class KAIRACore:
     def start(self):
         """Start all core services"""
         print("Starting KAIRA Core services...")
-        self.is_listening = True 
+        self.is_listening = True
         self.stt_processor.start()
         self.transcription_thread.start()
+        self.timeout_monitor_thread.start()  # NEW: Start conversation timeout monitor
         self.audio_playback_thread.start()
         self.webrtc_client.start()
         self.start_audio_input_stream()
         print("🚀 KAIRA Core is running (listening for wake word 'hey kaira').")
+        print("💬 Conversation mode: Say 'hey kaira' to start, 'stop kaira' to end, or 10s of silence ends the conversation.")
 
     def stop(self):
         """Stop all core services"""

@@ -62,9 +62,12 @@ class KAIRAUI:
         self.listening_state = 'WAITING'
 
         # --- Add a microphone button (top right corner) ---
-        self.mic_button_rect = pygame.Rect(self.screen_width - 180, 20, 150, 60)
+        self.mic_button_rect = pygame.Rect(self.screen_width - 200, 20, 180, 60)
         self.mic_button_color = (0, 208, 255)  # Bright blue
-        self.mic_button_text = pygame.font.SysFont("Arial", 22, bold=True).render("🎤 TALK", True, (255, 255, 255))
+        self.mic_button_active_color = (255, 50, 50)  # Red when active
+        self.mic_button_font = pygame.font.SysFont("Arial", 18, bold=True)
+        self.mic_button_text_talk = "Talk to Kaira"
+        self.mic_button_text_stop = "Stop Kaira"
 
         # --- Scrollable content with visible scrollbar ---
         # Two-page layout: KAIRA dashboard (page 1) + Camera service (page 2)
@@ -251,10 +254,15 @@ class KAIRAUI:
                 max_width=self.screen_width - 100
             )
         
-        # Mic button
-        pygame.draw.rect(surface, self.mic_button_color, self.mic_button_rect, border_radius=10)
-        text_rect = self.mic_button_text.get_rect(center=self.mic_button_rect.center)
-        surface.blit(self.mic_button_text, text_rect)
+        # Mic button - changes based on listening state
+        is_listening = self.listening_state != 'WAITING'
+        button_color = self.mic_button_active_color if is_listening else self.mic_button_color
+        button_text = self.mic_button_text_stop if is_listening else self.mic_button_text_talk
+        
+        pygame.draw.rect(surface, button_color, self.mic_button_rect, border_radius=10)
+        text_surf = self.mic_button_font.render(button_text, True, (255, 255, 255))
+        text_rect = text_surf.get_rect(center=self.mic_button_rect.center)
+        surface.blit(text_surf, text_rect)
         
         # Scroll hint
         hint_font = pygame.font.SysFont("Arial", 20)

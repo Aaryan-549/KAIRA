@@ -1,6 +1,7 @@
 """
 Face Recognition Service - Windows Compatible
 Receives camera frames and publishes identity information
+Plays personalized greetings for VIP visitors
 """
 
 import zmq
@@ -8,6 +9,7 @@ import json
 import numpy as np
 import time
 import cv2
+import threading
 
 # ✅ WINDOWS COMPATIBLE: TCP sockets
 CAMERA_STREAM_URL = "tcp://127.0.0.1:5555"
@@ -22,6 +24,17 @@ except ImportError:
     def process_identity_from_frame(frame):
         """Mock function for testing"""
         return "Unknown"
+
+# Import greeting manager
+try:
+    from greeting_manager import GreetingManager
+    greeting_manager = GreetingManager()
+    print("✅ Loaded greeting manager")
+    GREETINGS_ENABLED = True
+except ImportError as e:
+    print(f"⚠️  Greeting manager not available: {e}")
+    greeting_manager = None
+    GREETINGS_ENABLED = False
 
 def main():
     print("=" * 60)
@@ -73,6 +86,17 @@ def main():
                 if identity != last_identity:
                     print(f"👤 Identity changed: {last_identity} → {identity}")
                     last_identity = identity
+                    
+                    # Play greeting if it's a VIP and first time this session
+                    if GREETINGS_ENABLED and identity != "Unknown" and greeting_manager:
+                        if greeting_manager.should_greet(identity):
+                            print(f"🎵 Playing personalized greeting for {identity}...")
+                            # Play in separate thread so it doesn't block face recognition
+                            threading.Thread(
+                                target=greeting_manager.greet_if_needed,
+                                args=(identity, False),  # Non-blocking
+                                daemon=True
+                            ).start()
                     
                     # Publish identity update
                     identity_data = {

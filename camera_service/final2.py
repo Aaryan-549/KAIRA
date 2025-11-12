@@ -406,7 +406,7 @@ def get_url_from_excel(counter, excel_path=EXCEL_URL_SHEET, sheet_name="Sheet1")
         print(f"[EXCEL] File not found: {excel_path}")
         return None
     if counter <= len(df):
-        url = df.iloc[counter - 2, 1]
+        url = df.iloc[counter - 1, 1]
         if isinstance(url, str) and url.startswith("http"):
             print(f"[EXCEL] Fetched URL for photo {counter}: {url}")
             return url

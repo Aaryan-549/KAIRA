@@ -127,9 +127,10 @@ async def generate_greeting(person_name, greeting_text):
         wf.setframerate(SAMPLE_RATE)
         
         async with client.aio.live.connect(model=model, config=config) as session:
-            # Send the greeting text
+            # Send the greeting text with explicit instruction to read it all
+            prompt = f"Please read this greeting aloud word for word:\n\n{greeting_text}"
             await session.send_client_content(
-                turns={"role": "user", "parts": [{"text": greeting_text}]},
+                turns={"role": "user", "parts": [{"text": prompt}]},
                 turn_complete=True
             )
             

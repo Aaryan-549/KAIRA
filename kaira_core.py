@@ -113,29 +113,51 @@ class KAIRACore:
     def _transcription_subscriber_worker(self):
         """Listens for AI text and updates the state."""
         logger.info(f"Listening for AI transcriptions on {AI_TRANSCRIPTION_SUB_URL}")
+        last_chunk_time = time.time()
+
         while self.is_listening:
             try:
-                topic, payload = self.transcription_sub.recv_multipart()
-                data = json.loads(payload.decode())
-                
+                # Check for speaking timeout (prevent getting stuck)
                 with self.state_lock:
-                    if data['type'] == 'chunk':
-                        text_chunk = data['text']
-                        if not self.state['is_kaira_speaking']:
-                            self.state['is_kaira_speaking'] = True
-                            self.state['display_text'] = ""
-                            self.state['is_final_sentence'] = False
-                        self.state['kaira_response_text'] += text_chunk
-                    elif data['type'] == 'final':
-                        self.state['is_kaira_speaking'] = False
-                        self.state['last_sentence_time'] = time.time()
+                    if self.state['is_kaira_speaking']:
+                        time_since_last_chunk = time.time() - last_chunk_time
+                        if time_since_last_chunk > self.ai_response_timeout:
+                            logger.warning(f"🔴 Speaking timeout reached ({time_since_last_chunk:.1f}s) - forcing is_kaira_speaking=False")
+                            self.state['is_kaira_speaking'] = False
+                            self.state['listening_state'] = 'WAITING'
+                            self.state['last_sentence_time'] = time.time()
+
+                # Use non-blocking receive with timeout to allow timeout checks
+                if self.transcription_sub.poll(timeout=500):  # 500ms timeout
+                    topic, payload = self.transcription_sub.recv_multipart(flags=zmq.NOBLOCK)
+                    data = json.loads(payload.decode())
+
+                    with self.state_lock:
+                        if data['type'] == 'chunk':
+                            text_chunk = data['text']
+                            last_chunk_time = time.time()  # Update last chunk time
+                            if not self.state['is_kaira_speaking']:
+                                logger.info("🤖 AI started speaking - setting is_kaira_speaking=True")
+                                self.state['is_kaira_speaking'] = True
+                                self.state['display_text'] = ""
+                                self.state['is_final_sentence'] = False
+                                self.state['listening_state'] = 'WAITING'  # Clear PROCESSING state
+                            self.state['kaira_response_text'] += text_chunk
+                        elif data['type'] == 'final':
+                            logger.info("🤖 AI finished speaking - setting is_kaira_speaking=False")
+                            self.state['is_kaira_speaking'] = False
+                            self.state['listening_state'] = 'WAITING'
+                            self.state['last_sentence_time'] = time.time()
+            except zmq.Again:
+                # No message available, continue to next iteration (allows timeout check)
+                continue
             except zmq.ZMQError as e:
                 if not self.is_listening:
-                    break 
+                    break
                 logger.error(f"ZMQ Error in transcription worker: {e}")
             except Exception as e:
                 logger.error(f"Error in transcription worker: {e}")
-        
+
         logger.info("Transcription subscriber worker stopped.")
 
     def start_audio_input_stream(self):
@@ -203,11 +225,13 @@ class KAIRACore:
         # 🔴 STOP COMMAND via STT (works even in middle of speech)
         if "stop kaira" in normalized:
             logger.info("🛑 'Stop Kaira' detected in speech — halting listening.")
-            self.stop_recording()
             with self.state_lock:
                 self.state['display_text'] = ""
                 self.state['is_final_sentence'] = True
                 self.state['listening_state'] = "WAITING"
+                self.state['is_kaira_speaking'] = False
+                self.state['kaira_response_text'] = ""
+                self.is_recording = False
             return
 
         # 🧠 Normal real-time text handling during active listening
@@ -226,10 +250,11 @@ class KAIRACore:
             self.state['display_text'] = text
             self.state['last_sentence_time'] = time.time()
             self.state['is_final_sentence'] = True
-            self.state['is_kaira_speaking'] = True 
+            # DON'T set is_kaira_speaking = True here - wait for actual AI response
+            self.state['listening_state'] = 'PROCESSING'  # Set to processing/thinking state
             self.state['kaira_response_text'] = ""
             self.ai_response_start_time = time.time()
-        
+
         # Send prompt to AI
         try:
             logger.info(f"Sending prompt to AI: '{text}'")
@@ -238,9 +263,9 @@ class KAIRACore:
         except Exception as e:
             logger.error(f"Failed to send prompt via ZMQ: {e}")
             with self.state_lock:
-                self.state['is_kaira_speaking'] = False
+                self.state['listening_state'] = 'WAITING'
                 self.state['kaira_response_text'] = "Error: Could not connect to AI."
-        
+
         # Automatically stop recording (acts like VAD)
         self.stop_recording()
 
@@ -248,28 +273,40 @@ class KAIRACore:
     def start_recording(self):
         """Starts recording with guard clause to prevent interruption"""
         with self.state_lock:
-            # Don't start if AI is speaking OR if already recording
-            if self.state['is_kaira_speaking'] or self.is_recording:
+            # Don't start if AI is speaking OR if already recording OR if processing
+            if self.state['is_kaira_speaking'] or self.is_recording or self.state['listening_state'] == 'PROCESSING':
                 if self.state['is_kaira_speaking']:
-                    logger.warning("Input blocked: KAIRA is still speaking.")
-                return 
-            
-            logger.info("--- Wake Word DETECTED: Recording START ---")
+                    logger.warning("⛔ Input blocked: KAIRA is still speaking.")
+                elif self.is_recording:
+                    logger.warning("⛔ Input blocked: Already recording.")
+                elif self.state['listening_state'] == 'PROCESSING':
+                    logger.warning("⛔ Input blocked: Still processing your last request.")
+                return
+
+            logger.info("🎤 Wake Word DETECTED: Recording START")
+            logger.debug(f"State transition: listening_state={self.state['listening_state']} -> LISTENING, is_recording={self.is_recording} -> True")
             self.is_recording = True
             self.state['listening_state'] = 'LISTENING'
-            self.state['display_text'] = "..." 
+            self.state['display_text'] = "..."
             self.state['is_final_sentence'] = False
             self.state['kaira_response_text'] = ""
 
     def stop_recording(self):
-        """Stops recording"""
-        if not self.is_recording:
-            return
-
-        logger.info("--- Recording STOP (auto-stopped) ---")
-        self.is_recording = False
+        """Stops recording with proper state synchronization"""
         with self.state_lock:
-            self.state['listening_state'] = 'WAITING'
+            if not self.is_recording:
+                # Ensure state consistency even if not recording
+                if self.state['listening_state'] not in ['WAITING', 'PROCESSING']:
+                    logger.warning(f"⚠️ State inconsistency detected: listening_state={self.state['listening_state']} but is_recording=False")
+                return
+
+            logger.info("🛑 Recording STOP (auto-stopped)")
+            logger.debug(f"State transition: is_recording={self.is_recording} -> False, listening_state will stay as {self.state['listening_state']}")
+            self.is_recording = False
+            # DON'T set to WAITING here - let it stay in PROCESSING if that's the current state
+            # Only set to WAITING if we were in LISTENING state
+            if self.state['listening_state'] == 'LISTENING':
+                self.state['listening_state'] = 'PROCESSING'
 
     # --- Public Methods ---
     def get_state(self):

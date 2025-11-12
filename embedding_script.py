@@ -30,6 +30,7 @@ def chunk_text(text: str, chunk_size: int = 512, overlap: int = 50) -> List[str]
 def process_folder(folder_path: str, chunk_size: int = 512, overlap: int = 50):
     """Process all markdown files and create embeddings"""
     # Read all files
+    print(f"Reading markdown files from: {folder_path}")
     files_content = read_markdown_files(folder_path)
     print(f"Found {len(files_content)} markdown files")
     
@@ -53,13 +54,23 @@ def process_folder(folder_path: str, chunk_size: int = 512, overlap: int = 50):
     
     return embeddings, all_chunks
 
-# Usage
-# Update the folder_path to point to the documents folder in the workspace
-folder_path = "d:\\KAIRA\\documents"
-embeddings, chunks = process_folder(folder_path)
+def main():
+    # Default to the `documents` folder next to this script
+    default_docs = Path(__file__).parent / "documents"
+    folder_path = str(default_docs)
 
-# Save for later use
-np.save('embeddings.npy', embeddings)
-np.save('chunks.npy', chunks)
+    if not default_docs.exists():
+        print(f"Error: documents folder not found at {default_docs}")
+        return
 
-print("Done!")
+    embeddings, chunks = process_folder(folder_path)
+
+    # Save for later use (saved to current working directory)
+    np.save('embeddings.npy', embeddings)
+    np.save('chunks.npy', chunks)
+
+    print("Done!")
+
+
+if __name__ == '__main__':
+    main()

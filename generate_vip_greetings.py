@@ -1,0 +1,190 @@
+"""
+Generate VIP Greeting Audios using Gemini Live API
+Based on temp_voice.py - uses Gemini's natural voice synthesis
+"""
+
+import asyncio
+import logging
+import os
+import wave
+from pathlib import Path
+from dotenv import load_dotenv
+from google import genai
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("VIP_Greeting_Generator")
+
+load_dotenv()
+API_KEY = os.getenv("GENAI_API_KEY")
+if not API_KEY:
+    print("FATAL: Missing GENAI_API_KEY in environment.")
+    exit(1)
+
+client = genai.Client(api_key=API_KEY)
+model = "gemini-2.0-flash-live-001"
+
+# Audio parameters from Gemini Live API
+SAMPLE_RATE = 24000  # 24kHz
+SAMPLE_WIDTH = 2     # 16-bit (2 bytes)
+CHANNELS = 1         # Mono 
+
+# Output directory
+OUTPUT_DIR = Path("greeting_audios")
+OUTPUT_DIR.mkdir(exist_ok=True)
+
+# VIP Greetings
+VIP_GREETINGS = {
+    "GautamThapar": """Good evening, Mr. Gautam Thapar! It's an honor to meet you. 
+        You are the President of Thapar Institute of Engineering & Technology and a member of the founding Thapar family. 
+        Your visionary leadership continues the legacy established by Karam Chand Thapar in 1956. 
+        
+        Welcome to Saturnalia 2025, our annual cultural and technical festival! 
+        This year, we have an incredible lineup of events from November 13th to 16th. 
+        
+        We have the vibrant Street Fest on November 13th transforming our campus into a colorful celebration. 
+        Experience zones at Experivista from November 14th to 16th featuring brands and interactive games. 
+        Don't miss our electrifying Artist Nights featuring Shalmali Kholgade on November 15th and Javed Ali on November 16th. 
+        
+        We also have technical competitions like SatHack, our overnight hackathon, Robo Wars with custom robots battling for dominance, 
+        and cultural events like Battle of Bands, Fashion Show SatWalk, and dance competitions. 
+        
+        I'm here to answer any questions about the institute or guide you through Saturnalia events. 
+        How may I assist you today?""",
+    
+    "Gurbinder_Singh": """Good evening, Dr. Gurbinder Singh! It's wonderful to see you. 
+        You are a distinguished faculty member at Thapar Institute of Engineering & Technology. 
+        Your contributions to academic excellence are truly valued.
+        
+        Welcome to Saturnalia 2025! From November 13th to 16th, our campus comes alive with incredible events. 
+        
+        We have Street Fest on November 13th, an immersive Experivista experience zone from 14th to 16th, 
+        and spectacular Artist Nights featuring renowned singers Shalmali Kholgade and Javed Ali. 
+        
+        For the technically inclined, we have SatHack overnight hackathon, Kaggle Wars for machine learning enthusiasts, 
+        Robo Wars, and drone racing competitions. 
+        
+        Cultural events include Battle of Bands at Aether, the legendary SatWalk fashion show, 
+        Parliamentary Debates, and various dance and music competitions. 
+        
+        I'm KAIRA, your AI assistant. I'm here to help with any questions about the institute or our Saturnalia events. 
+        What would you like to know?""",
+    
+    "Meenakshi_Rana": """Good evening, Meenakshi Rana ma'am. Thank you for inaugurating SATHACK. As we celebrate 50 glorious years of Saturnalia — a legacy of innovation and excellence — we proudly mark the commencement of SATHACK, where brilliant minds unite to shape the future. Let the hacking begin!""",
+    
+    "Shruti_Sharma": """Good evening, Dr. Shruti Sharma! It's an honor to meet you. 
+        You are the Dean of Academic Affairs at Thapar Institute of Engineering & Technology, 
+        overseeing academic policy, curriculum development, and examination systems. 
+        Your leadership in maintaining our academic excellence is greatly appreciated.
+        
+        Welcome to Saturnalia 2025! This annual festival, running from November 13th to 16th, 
+        beautifully demonstrates how our students balance academic rigor with creative expression.
+        
+        The festival features Street Fest on November 13th, Experivista experience zones from 14th to 16th, 
+        and spectacular performances by Shalmali Kholgade on November 15th and Javed Ali on November 16th.
+        
+        Students showcase their technical skills through SatHack overnight hackathon, Kaggle Wars machine learning competition, 
+        Robo Wars, and drone racing. Business acumen is tested in Perplexed, Emporia, and Portfolio Wars competitions.
+        
+        Cultural events include the iconic Battle of Bands at Aether, SatWalk fashion show in its 50th edition, 
+        Parliamentary Debates, West Waltz dance battles, and numerous artistic competitions.
+        
+        I'm KAIRA, your AI assistant for the institute. I'm here to answer questions about academics, 
+        events, or anything else you'd like to know. How may I assist you?""",
+    
+    "Ajay_Batish": """Good evening, Ajay Batish sir. It's nice to meet you. Today, we proudly commence the 50th edition of Saturnalia — Thapar's annual cultural and technical fest. Five decades of innovation, creativity, and celebration have brought us here, and the legacy continues to shine brighter than ever!"""
+}
+
+
+async def generate_greeting(person_name, greeting_text):
+    """Generate a single greeting audio file"""
+    output_file = OUTPUT_DIR / f"greeting_{person_name}.wav"
+    
+    logger.info(f"Generating greeting for {person_name}...")
+    
+    # Voice options (can change):
+    # "Puck" - Energetic, young male
+    # "Charon" - Calm, mature male
+    # "Kore" - Friendly female (default)
+    # "Fenrir" - Deep, authoritative male
+    # "Aoede" - Expressive, warm female
+    
+    config = {
+        "response_modalities": ["AUDIO"],
+        "system_instruction": "You are KAIRA, a helpful AI assistant. When the user provides text, speak it out loud exactly as written with enthusiasm and warmth. Do not add any extra words or conversation.",
+        "speech_config": {
+            "voice_config": {"prebuilt_voice_config": {"voice_name": "Aoede"}}  # Warm, expressive female
+        },
+    }
+    
+    chunk_counter = 0
+    wf = None
+    
+    try:
+        # Open wave file
+        wf = wave.open(str(output_file), 'wb')
+        wf.setnchannels(CHANNELS)
+        wf.setsampwidth(SAMPLE_WIDTH)
+        wf.setframerate(SAMPLE_RATE)
+        
+        async with client.aio.live.connect(model=model, config=config) as session:
+            # Send the greeting text
+            await session.send_client_content(
+                turns={"role": "user", "parts": [{"text": greeting_text}]},
+                turn_complete=True
+            )
+            
+            # Receive and save audio
+            async for response in session.receive():
+                if response.data is not None:
+                    wf.writeframes(response.data)
+                    chunk_counter += 1
+                    if chunk_counter % 20 == 0:
+                        print(f"  Received {chunk_counter} chunks...", end='\r')
+        
+        print()  # New line after progress
+        
+        if chunk_counter == 0:
+            logger.warning(f"No audio received for {person_name}")
+            return False
+        else:
+            logger.info(f"✅ Generated {person_name}: {output_file} ({chunk_counter} chunks)")
+            return True
+            
+    except Exception as e:
+        logger.error(f"❌ Error generating {person_name}: {e}")
+        return False
+    finally:
+        if wf:
+            wf.close()
+
+
+async def generate_all_greetings():
+    """Generate all VIP greetings"""
+    print("=" * 70)
+    print("🎙️ GENERATING VIP GREETINGS WITH GEMINI VOICE")
+    print("=" * 70)
+    print(f"Voice: Aoede (Warm, expressive female)")
+    print(f"Output: {OUTPUT_DIR.absolute()}")
+    print()
+    
+    results = {}
+    
+    for person_name, greeting_text in VIP_GREETINGS.items():
+        success = await generate_greeting(person_name, greeting_text)
+        results[person_name] = success
+        print()  # Space between generations
+    
+    # Summary
+    print("=" * 70)
+    successful = sum(1 for v in results.values() if v)
+    failed = len(results) - successful
+    print(f"✅ Generated: {successful}/{len(results)}")
+    if failed > 0:
+        print(f"❌ Failed: {failed}")
+        failed_names = [name for name, success in results.items() if not success]
+        print(f"   {', '.join(failed_names)}")
+    print("=" * 70)
+
+
+if __name__ == "__main__":
+    asyncio.run(generate_all_greetings())

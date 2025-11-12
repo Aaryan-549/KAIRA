@@ -10,6 +10,7 @@ import pygame
 import time
 import asyncio
 import edge_tts
+import pyttsx3
 
 # VIP person information with their roles
 VIP_INFO = {
@@ -143,15 +144,17 @@ VIP_INFO = {
 class GreetingManager:
     """Manages personalized greetings for VIP visitors"""
     
-    def __init__(self, audio_dir="greeting_audios"):
+    def __init__(self, audio_dir="greeting_audios", tts_engine="pyttsx3"):
         """
         Initialize the greeting manager
         
         Args:
             audio_dir: Directory to store generated audio files
+            tts_engine: TTS engine to use ("pyttsx3", "edge", "gtts")
         """
         self.audio_dir = Path(audio_dir)
         self.audio_dir.mkdir(exist_ok=True)
+        self.tts_engine = tts_engine
         
         # Track who has been greeted this session
         self.greeted_visitors = set()
@@ -162,6 +165,7 @@ class GreetingManager:
         
         print(f"✅ Greeting Manager initialized")
         print(f"📁 Audio directory: {self.audio_dir.absolute()}")
+        print(f"🎙️ TTS Engine: {tts_engine}")
     
     def get_audio_path(self, person_name):
         """Get the audio file path for a person"""
@@ -171,7 +175,7 @@ class GreetingManager:
     
     def generate_greeting_audio(self, person_name, force_regenerate=False):
         """
-        Generate greeting audio for a person using Edge TTS (Microsoft Neural Voice)
+        Generate greeting audio for a person using selected TTS engine
         
         Args:
             person_name: Name of the person (must match VIP_INFO keys)
@@ -197,25 +201,52 @@ class GreetingManager:
             vip_info = VIP_INFO[person_name]
             greeting_text = vip_info["greeting"]
             
-            # Generate audio using Edge TTS with energetic female voice
-            # Using en-US-AriaNeural - natural, expressive, energetic female voice
-            # Rate: +15% faster for more energy
-            asyncio.run(self._generate_edge_tts(greeting_text, str(audio_path)))
+            # Generate based on selected engine
+            if self.tts_engine == "pyttsx3":
+                self._generate_pyttsx3(greeting_text, str(audio_path))
+            elif self.tts_engine == "edge":
+                asyncio.run(self._generate_edge_tts(greeting_text, str(audio_path)))
+            else:
+                print(f"❌ Unknown TTS engine: {self.tts_engine}")
+                return None
             
             print(f"✅ Generated: {audio_path}")
             return audio_path
             
         except Exception as e:
             print(f"❌ Error generating audio for {person_name}: {e}")
+            import traceback
+            traceback.print_exc()
             return None
     
+    def _generate_pyttsx3(self, text, output_path):
+        """Generate audio using pyttsx3 (offline, fast, Windows SAPI)"""
+        engine = pyttsx3.init()
+        
+        # Get available voices
+        voices = engine.getProperty('voices')
+        
+        # Try to find a female voice (usually index 1 on Windows)
+        if len(voices) > 1:
+            engine.setProperty('voice', voices[1].id)  # Female voice
+        
+        # Set speed (default 200, we use 220 for faster/energetic)
+        engine.setProperty('rate', 220)
+        
+        # Set volume (0.0 to 1.0)
+        engine.setProperty('volume', 1.0)
+        
+        # Save to file
+        engine.save_to_file(text, output_path)
+        engine.runAndWait()
+    
     async def _generate_edge_tts(self, text, output_path):
-        """Async helper to generate Edge TTS audio"""
-        # Voice options (pick one):
-        # en-US-AriaNeural - Friendly, expressive female (recommended)
+        """Async helper to generate Edge TTS audio (online, high quality)"""
+        # Voice options:
+        # en-US-AriaNeural - Friendly, expressive female
         # en-US-JennyNeural - Professional, warm female
         # en-US-GuyNeural - Professional male
-        # en-IN-NeerjaNeural - Indian English female (for local accent)
+        # en-IN-NeerjaNeural - Indian English female
         
         voice = "en-US-AriaNeural"
         rate = "+15%"  # 15% faster for energy
@@ -354,7 +385,16 @@ class GreetingManager:
 if __name__ == "__main__":
     import sys
     
-    manager = GreetingManager()
+    # Check for TTS engine option
+    tts_engine = "pyttsx3"  # Default
+    if "--engine" in sys.argv:
+        idx = sys.argv.index("--engine")
+        if idx + 1 < len(sys.argv):
+            tts_engine = sys.argv[idx + 1]
+            sys.argv.pop(idx)  # Remove --engine
+            sys.argv.pop(idx)  # Remove engine name
+    
+    manager = GreetingManager(tts_engine=tts_engine)
     
     if len(sys.argv) > 1:
         command = sys.argv[1]
@@ -372,11 +412,27 @@ if __name__ == "__main__":
             # List all VIPs
             manager.list_vips()
         
+        elif command == "compare":
+            # Generate with all engines for comparison
+            print("\n" + "=" * 60)
+            print("🎙️ GENERATING WITH ALL TTS ENGINES FOR COMPARISON")
+            print("=" * 60)
+            
+            engines = ["pyttsx3", "edge"]
+            for engine in engines:
+                print(f"\n--- Using {engine.upper()} ---")
+                mgr = GreetingManager(audio_dir=f"greeting_audios_{engine}", tts_engine=engine)
+                mgr.generate_greeting_audio("Meenakshi Rana", force_regenerate=True)
+        
         else:
             print("Usage:")
-            print("  python greeting_manager.py generate          # Generate all greetings")
-            print("  python greeting_manager.py play <name>       # Play greeting for person")
-            print("  python greeting_manager.py list              # List all VIPs")
+            print("  python greeting_manager.py generate [--engine pyttsx3|edge]")
+            print("  python greeting_manager.py play <name>")
+            print("  python greeting_manager.py list")
+            print("  python greeting_manager.py compare              # Compare TTS engines")
+            print("\nTTS Engines:")
+            print("  pyttsx3 - Offline, fast, Windows SAPI (default)")
+            print("  edge    - Online, high quality Microsoft Neural Voice")
     else:
         # Default: generate all and show list
         manager.list_vips()

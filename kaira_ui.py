@@ -68,6 +68,11 @@ class KAIRAUI:
         self.mic_button_font = pygame.font.SysFont("Arial", 18, bold=True)
         self.mic_button_text_talk = "Talk to Kaira"
         self.mic_button_text_stop = "Stop Kaira"
+        
+        # --- Camera service loading overlay ---
+        self.show_loading_overlay = False
+        self.loading_start_time = 0
+        self.loading_duration = 3.0  # Show overlay for 3 seconds
 
         # --- Scrollable content with visible scrollbar ---
         # Two-page layout: KAIRA dashboard (page 1) + Camera service (page 2)
@@ -510,6 +515,36 @@ class KAIRAUI:
         
         pygame.draw.rect(self.screen, color, scrollbar_rect, border_radius=6)
     
+    def draw_loading_overlay(self):
+        """Draw loading overlay when launching camera service"""
+        # Semi-transparent black overlay
+        overlay = pygame.Surface((self.screen_width, self.screen_height), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 180))
+        self.screen.blit(overlay, (0, 0))
+        
+        # Loading box
+        box_width, box_height = 500, 200
+        box_x = (self.screen_width - box_width) // 2
+        box_y = (self.screen_height - box_height) // 2
+        
+        # Box background with border
+        pygame.draw.rect(self.screen, (20, 25, 35), pygame.Rect(box_x, box_y, box_width, box_height), border_radius=20)
+        pygame.draw.rect(self.screen, (0, 208, 255), pygame.Rect(box_x, box_y, box_width, box_height), 3, border_radius=20)
+        
+        # Title
+        title_font = pygame.font.SysFont("Arial", 36, bold=True)
+        title_text = title_font.render("📸 Starting Sat-Booth", True, (0, 208, 255))
+        title_rect = title_text.get_rect(center=(self.screen_width // 2, box_y + 60))
+        self.screen.blit(title_text, title_rect)
+        
+        # Loading dots animation
+        elapsed = time.time() - self.loading_start_time
+        dots = "." * (int(elapsed * 2) % 4)
+        loading_font = pygame.font.SysFont("Arial", 24)
+        loading_text = loading_font.render(f"Loading{dots}", True, (200, 200, 200))
+        loading_rect = loading_text.get_rect(center=(self.screen_width // 2, box_y + 120))
+        self.screen.blit(loading_text, loading_rect)
+    
     def start_camera_services(self):
         """Auto-start camera services (serve_camera.py and camera_recv.py) on UI launch"""
         import subprocess
@@ -572,27 +607,40 @@ class KAIRAUI:
             print("You can manually start them with: python start_camera_services.py")
 
     def launch_camera_service(self):
-        """Launch the camera service photo booth in a separate process"""
+        """Launch the camera service photo booth in a separate process (hidden terminal)"""
         import subprocess
         import sys
         import os
         
         try:
+            # Show loading overlay
+            self.show_loading_overlay = True
+            self.loading_start_time = time.time()
+            
             # Get the path to camera_service directory
             camera_service_dir = os.path.join(os.path.dirname(__file__), 'camera_service')
             demo_path = os.path.join(camera_service_dir, 'demo.py')
             
-            # Launch in separate process (non-blocking) with camera_service as working directory
-            subprocess.Popen([sys.executable, 'demo.py'], 
-                           cwd=camera_service_dir,
-                           creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
+            # Launch in separate process WITHOUT showing console window
+            if os.name == 'nt':  # Windows
+                # Use CREATE_NO_WINDOW flag (0x08000000) to hide terminal
+                CREATE_NO_WINDOW = 0x08000000
+                subprocess.Popen([sys.executable, 'demo.py'], 
+                               cwd=camera_service_dir,
+                               creationflags=CREATE_NO_WINDOW)
+            else:  # Linux/Mac
+                subprocess.Popen([sys.executable, 'demo.py'], 
+                               cwd=camera_service_dir,
+                               stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
             
-            print("✅ Camera service launched successfully!")
+            print("✅ Camera service launched successfully (background)")
             print("📸 Photo booth should open in a new window")
             
         except Exception as e:
             print(f"❌ Error launching camera service: {e}")
             print("Make sure camera services are running (start_camera_services.py)")
+            self.show_loading_overlay = False
     
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button - toggles talk/stop."""
@@ -728,6 +776,13 @@ class KAIRAUI:
             
             # Draw scrollbar on top
             self.draw_scrollbar()
+            
+            # Draw loading overlay if camera service is launching
+            if self.show_loading_overlay:
+                self.draw_loading_overlay()
+                # Hide overlay after duration
+                if time.time() - self.loading_start_time > self.loading_duration:
+                    self.show_loading_overlay = False
             
             pygame.display.flip()
 

@@ -528,10 +528,15 @@ class KAIRAUI:
             print("Make sure camera services are running (start_camera_services.py)")
     
     def handle_mic_button_click(self, event):
-        """Handle click events for the microphone button."""
+        """Handle click events for the microphone button - toggles talk/stop."""
         if event.type == pygame.MOUSEBUTTONDOWN and self.mic_button_rect.collidepoint(event.pos):
-            print("Microphone button clicked!")
-            self.core.start_recording()
+            # Check current state and toggle
+            if self.listening_state == 'WAITING':
+                print("🎤 Talk to Kaira - Starting recording...")
+                self.core.start_recording()
+            else:
+                print("🛑 Stop Kaira - Stopping recording...")
+                self.core.stop_recording()
 
     def run(self):
         """Main UI application loop (MODIFIED)"""
@@ -541,7 +546,8 @@ class KAIRAUI:
         print("🤖 KAIRA - AI Assistant with Camera Service")
         print("=" * 70)
         print("\n🎮 CONTROLS:")
-        print("  SPACEBAR → Talk to KAIRA")
+        print("  SPACEBAR or 'Talk to Kaira' BUTTON → Start talking")
+        print("  SPACEBAR or 'Stop Kaira' BUTTON → Stop talking")
         print("  SCROLL DOWN or DOWN ARROW → Access Camera Service")
         print("  SCROLL UP or UP ARROW → Back to Dashboard")
         print("  Drag SCROLLBAR → Navigate between pages")

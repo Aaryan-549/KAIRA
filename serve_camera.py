@@ -7,12 +7,29 @@ from aiortc import RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from av import VideoFrame
 import threading
 import queue
+import traceback
+import time
 
-class WebcamTrack(VideoStreamTrack):
-    """Video stream track that captures from a webcam."""
+# ============================================================================
+# SINGLETON SHARED CAMERA - Opened once, shared across all WebRTC connections
+# ============================================================================
+class SharedCameraCapture:
+    """Singleton that holds a persistent camera capture and frame queue."""
+    _instance = None
+    _lock = threading.Lock()
     
-    def __init__(self, camera_index):
-        super().__init__()
+    def __new__(cls, camera_index=0):
+        if cls._instance is None:
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
+                    cls._instance._initialized = False
+        return cls._instance
+    
+    def __init__(self, camera_index=0):
+        if self._initialized:
+            return
+        
         self.camera_index = camera_index
         self.cap = cv2.VideoCapture(self.camera_index, cv2.CAP_DSHOW)  # ✅ Windows: Use DirectShow
         
@@ -26,68 +43,137 @@ class WebcamTrack(VideoStreamTrack):
 
         self.q = queue.Queue(maxsize=2)  # Small buffer for latest frames
         self.running = True
+        self.ref_count = 0  # Track how many tracks are using this camera
+        self.ref_lock = threading.Lock()
 
         self.thread = threading.Thread(target=self._reader, daemon=True)
         self.thread.start()
-        print(f"✅ Camera {self.camera_index} initialized successfully")
+        print(f"✅ SHARED Camera {self.camera_index} initialized (singleton)")
+        self._initialized = True
+
+    def acquire(self):
+        """Increment reference count when a track starts using the camera."""
+        with self.ref_lock:
+            self.ref_count += 1
+            print(f"📸 Camera acquired (refs: {self.ref_count})")
+
+    def release(self):
+        """Decrement reference count when a track stops using the camera."""
+        with self.ref_lock:
+            self.ref_count -= 1
+            print(f"📸 Camera released (refs: {self.ref_count})")
+            return self.ref_count
+
+    def get_frame_queue(self):
+        """Return the shared queue for getting frames."""
+        return self.q
 
     def _reader(self):
         """Continuously reads frames from the camera in a separate thread."""
         consecutive_failures = 0
         max_failures = 10
         
-        while self.running:
-            ret, frame = self.cap.read()
-            
-            if not ret:
-                consecutive_failures += 1
-                print(f"⚠️  Camera {self.camera_index} read failed ({consecutive_failures}/{max_failures})")
-                
-                if consecutive_failures >= max_failures:
-                    print(f"❌ Camera {self.camera_index} failed too many times. Stopping.")
-                    break
-                    
-                # Wait a bit before retrying
-                threading.Event().wait(0.1)
-                continue
-            
-            # Reset failure counter on success
-            consecutive_failures = 0
-            
-            # Clear old frame if queue is full
-            while self.q.qsize() >= self.q.maxsize:
+        try:
+            while self.running:
                 try:
-                    self.q.get_nowait()
-                except queue.Empty:
-                    break
-            
-            # Put the new frame
-            try:
-                self.q.put(frame, block=False)
-            except queue.Full:
-                pass  # Skip frame if queue is full
+                    ret, frame = self.cap.read()
+                except cv2.error as e:
+                    # Catch OpenCV C++ exceptions to prevent thread crash
+                    consecutive_failures += 1
+                    print(f"⚠️  Camera {self.camera_index} read raised OpenCV error ({consecutive_failures}/{max_failures}): {e}")
+                    if consecutive_failures >= max_failures:
+                        print(f"❌ Camera {self.camera_index} raised errors too many times. Stopping reader.")
+                        break
+                    time.sleep(0.1)
+                    continue
+                except Exception as e:
+                    consecutive_failures += 1
+                    print(f"⚠️  Camera {self.camera_index} unexpected read error ({consecutive_failures}/{max_failures}): {e}")
+                    print(traceback.format_exc())
+                    if consecutive_failures >= max_failures:
+                        print(f"❌ Camera {self.camera_index} failed too many times. Stopping.")
+                        break
+                    time.sleep(0.1)
+                    continue
+                
+                if not ret or frame is None:
+                    consecutive_failures += 1
+                    print(f"⚠️  Camera {self.camera_index} read failed ({consecutive_failures}/{max_failures})")
+                    
+                    if consecutive_failures >= max_failures:
+                        print(f"❌ Camera {self.camera_index} failed too many times. Stopping.")
+                        break
+                        
+                    # Wait a bit before retrying
+                    time.sleep(0.1)
+                    continue
+                
+                # Reset failure counter on success
+                consecutive_failures = 0
+                
+                # Clear old frame if queue is full
+                while self.q.qsize() >= self.q.maxsize:
+                    try:
+                        self.q.get_nowait()
+                    except queue.Empty:
+                        break
+                
+                # Put the new frame
+                try:
+                    self.q.put(frame, block=False)
+                except queue.Full:
+                    pass  # Skip frame if queue is full
         
-        # Signal that the thread is stopping
-        self.q.put(None)
-        print(f"🛑 Camera {self.camera_index} reader thread stopped")
+        except Exception as e:
+            # Catch-all to ensure thread doesn't crash silently
+            print(f"❌ Exception in camera reader thread: {e}")
+            print(traceback.format_exc())
+        finally:
+            # Signal that the thread is stopping
+            try:
+                self.q.put(None)
+            except Exception:
+                pass
+            print(f"🛑 Camera {self.camera_index} reader thread stopped")
+
+    def stop(self):
+        """Stop the camera capture (called on final release)."""
+        if self.running:
+            print(f"🛑 Stopping SHARED camera {self.camera_index}...")
+            self.running = False
+            if self.cap.isOpened():
+                self.cap.release()
+            if self.thread.is_alive():
+                self.thread.join(timeout=2.0)
+            print(f"✅ SHARED Camera {self.camera_index} stopped")
+
+
+class WebcamTrack(VideoStreamTrack):
+    """Video stream track that reads from SHARED singleton camera."""
+    
+    def __init__(self):
+        super().__init__()
+        # Get or create the shared camera singleton
+        self.shared_camera = SharedCameraCapture(camera_index=0)
+        self.shared_camera.acquire()
+        print(f"✅ WebcamTrack created (using shared camera)")
 
     async def recv(self):
-        """Receive the next frame."""
+        """Receive the next frame from the shared camera."""
         pts, time_base = await self.next_timestamp()
         
-        # Get the latest frame from the queue
+        # Get the latest frame from the shared queue
         try:
             frame = await asyncio.wait_for(
-                asyncio.to_thread(self.q.get), 
+                asyncio.to_thread(self.shared_camera.get_frame_queue().get), 
                 timeout=5.0
             )
         except asyncio.TimeoutError:
-            print(f"⚠️  Timeout waiting for frame from camera {self.camera_index}")
-            # Return black frame on timeout
+            print(f"⚠️  Timeout waiting for frame from shared camera")
             frame = None
 
         if frame is None:
-            # Thread has stopped or timeout occurred, return black frame
+            # Reader thread has stopped or timeout occurred, return black frame
             frame = np.zeros((480, 640, 3), dtype=np.uint8)
 
         # Convert to VideoFrame
@@ -97,15 +183,13 @@ class WebcamTrack(VideoStreamTrack):
         return frame_av
 
     def stop(self):
-        """Stop the camera capture."""
-        if self.running:
-            print(f"🛑 Stopping camera {self.camera_index}...")
-            self.running = False
-            if self.cap.isOpened():
-                self.cap.release()
-            if self.thread.is_alive():
-                self.thread.join(timeout=2.0)
-            print(f"✅ Camera {self.camera_index} stopped")
+        """Release reference to shared camera when track stops."""
+        print(f"🛑 Stopping WebcamTrack...")
+        ref_count = self.shared_camera.release()
+        if ref_count <= 0:
+            print(f"✅ No more tracks using camera, stopping shared camera")
+            self.shared_camera.stop()
+        print(f"✅ WebcamTrack stopped")
 
     def __del__(self):
         self.stop()
@@ -132,13 +216,14 @@ async def offer(request):
                 pcs.discard(pc)
                 print("🔌 Peer connection closed")
 
-        # Create and add SINGLE webcam track
+        # Add SINGLE shared webcam track (reuses persistent camera)
         try:
-            webcam_track = WebcamTrack(camera_index=0)
+            webcam_track = WebcamTrack()
             pc.addTrack(webcam_track)
-            print("✅ Added camera track to peer connection")
+            print("✅ Added shared camera track to peer connection")
         except Exception as e:
             print(f"❌ Failed to initialize camera: {e}")
+            print(traceback.format_exc())
             return web.Response(
                 status=500,
                 content_type="application/json",
@@ -159,6 +244,7 @@ async def offer(request):
         
     except Exception as e:
         print(f"❌ Error handling offer: {e}")
+        print(traceback.format_exc())
         return web.Response(
             status=500,
             content_type="application/json",
@@ -200,7 +286,9 @@ if __name__ == "__main__":
     print("=" * 60)
     print("🎥 CAMERA SERVER (Windows)")
     print("=" * 60)
-    print("📡 Serving single camera (index 0)")
+    print("📡 Serving SINGLE SHARED camera (index 0)")
+    print("    Camera opens once, shared across all WebRTC connections")
+    print("    No more stuttering from open/close cycles!")
     print("🌐 Listening on http://0.0.0.0:8081")
     print("🔌 WebRTC endpoint: POST /offer")
     print("=" * 60)

@@ -29,7 +29,9 @@ class KAIRAUI:
 
         # Auto-start camera services
         self.camera_services_started = False
+        self.demo_process = None  # Track the photo booth process
         self.start_camera_services()
+        # Don't pre-warm demo - only pre-warm camera services
         
         # Screen setup (if not set above)
         if not hasattr(self, 'screen'):
@@ -473,7 +475,7 @@ class KAIRAUI:
                 subprocess.Popen(
                     [python_exe, 'serve_camera.py'],
                     cwd=kaira_dir,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0, # Explicitly hide console
                 )
                 print("✅ serve_camera.py started (WebRTC on port 8081)")
                 time.sleep(2)  # Give it time to start
@@ -486,7 +488,7 @@ class KAIRAUI:
                 subprocess.Popen(
                     [python_exe, 'camera_recv.py'],
                     cwd=kaira_dir,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0, # Explicitly hide console
                 )
                 print("✅ camera_recv.py started (ZMQ publisher on port 5555)")
                 time.sleep(1)
@@ -503,62 +505,115 @@ class KAIRAUI:
             print("You can manually start them with: python start_camera_services.py")
 
     def launch_camera_service(self):
-        """Launch the camera service photo booth in a separate process"""
+        """Launch the camera service photo booth when icon is clicked"""
         import subprocess
         import sys
         import os
         import socket
-
-        # Run launcher logic in background so UI remains responsive
+        # If demo is already running, bring its window to front instead of launching a new one
+        try:
+            if getattr(self, 'demo_process', None) is not None and self.demo_process.poll() is None:
+                print("Photo booth already running - bringing window to front")
+                try:
+                    self._bring_demo_to_front(self.demo_process.pid)
+                except Exception as e:
+                    print(f"⚠️  Could not bring demo to front: {e}")
+                # briefly show overlay
+                self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
+                def _clear():
+                    time.sleep(0.5)
+                    self.overlay_message = None
+                threading.Thread(target=_clear, daemon=True).start()
+                return
+        except Exception:
+            pass
         def _launch_thread():
             try:
                 # Ensure camera services are started
-                try:
-                    self.start_camera_services()
-                except Exception:
-                    pass
+                self.start_camera_services()
 
-                # Show overlay message while waiting for services
+                # Show overlay message while launching
                 self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
 
-                # Wait for ZMQ/TCP port 5555 to become available
-                port_open = False
-                for _ in range(40):  # ~20 seconds max (40 * 0.5s)
+                # Wait for ZMQ port 5555 to be ready
+                for _ in range(40):  # ~20 seconds max
                     try:
                         with socket.create_connection(("127.0.0.1", 5555), timeout=0.5):
-                            port_open = True
                             break
                     except Exception:
                         time.sleep(0.5)
 
-                # Choose pythonw if available (to hide console on Windows)
+                # Launch demo
                 kaira_dir = os.path.dirname(__file__)
+                venv_python = os.path.join(kaira_dir, '.venv', 'Scripts', 'python.exe')
+                python_exec = venv_python if os.path.exists(venv_python) else sys.executable
+                
+                camera_service_dir = os.path.join(kaira_dir, 'camera_service')
+                
+                # Prefer pythonw.exe to avoid creating a visible console window on Windows
                 venv_pythonw = os.path.join(kaira_dir, '.venv', 'Scripts', 'pythonw.exe')
                 if os.path.exists(venv_pythonw):
                     python_exec = venv_pythonw
-                else:
-                    # fallback to sys.executable; attempt to hide console via CREATE_NO_WINDOW
-                    python_exec = sys.executable
 
-                camera_service_dir = os.path.join(os.path.dirname(__file__), 'camera_service')
+                self.demo_process = subprocess.Popen(
+                    [python_exec, 'demo.py'],
+                    cwd=camera_service_dir,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0 # Ensure no console
+                )
+                print("✅ Photo booth launched")
 
-                # Launch demo hidden (no console). Redirect output to DEVNULL.
-                creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-                try:
-                    subprocess.Popen([python_exec, 'demo.py'], cwd=camera_service_dir,
-                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                     creationflags=creationflags)
-                    print("✅ Camera service launched successfully (hidden)")
-                except Exception as e:
-                    print(f"❌ Error launching camera service: {e}")
-
+            except Exception as e:
+                print(f"❌ Error launching demo: {e}")
             finally:
-                # Clear overlay after a short delay so user sees the message
+                # Clear overlay after a short delay
                 time.sleep(0.5)
                 self.overlay_message = None
 
         t = threading.Thread(target=_launch_thread, daemon=True)
         t.start()
+
+    def _bring_demo_to_front(self, pid: int) -> bool:
+        """Bring the window of the given process id to the foreground (Windows only)."""
+        try:
+            if os.name != 'nt':
+                print("Bring-to-front only implemented on Windows")
+                return False
+            import ctypes
+            import ctypes.wintypes as wintypes
+
+            user32 = ctypes.windll.user32
+
+            EnumWindows = user32.EnumWindows
+            EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            hwnds = []
+
+            @EnumWindowsProc
+            def _enum(hwnd, lParam):
+                pid_buf = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_buf))
+                if pid_buf.value == pid and user32.IsWindowVisible(hwnd):
+                    hwnds.append(hwnd)
+                    return False  # stop enumeration once found
+                return True
+
+            EnumWindows(_enum, 0)
+
+            if not hwnds:
+                print(f"No window found for pid {pid}")
+                return False
+
+            hwnd = hwnds[0]
+            SW_RESTORE = 9
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            user32.SetForegroundWindow(hwnd)
+            print(f"Brought demo window (pid={pid}) to front")
+            return True
+        except Exception as e:
+            print(f"⚠️  Error bringing window to front: {e}")
+            return False
     
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button - toggles talk/stop."""

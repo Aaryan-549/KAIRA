@@ -574,6 +574,7 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
     while True:
         # --- Show live camera feed with capture button ---
         capture_clicked = False
+        go_back = False
         print("\nWAITING FOR USER - Click CAPTURE button to take photo")
         print(f"   Camera preview area: ({preview_x}, {preview_y}) {preview_width}x{preview_height}")
         print(f"   Capture button: {capture_btn_rect}")
@@ -590,8 +591,60 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
                     mouse_x, mouse_y = pygame.mouse.get_pos()
                     # Back button click -> return to main UI (exit demo)
                     if back_btn_rect.collidepoint((mouse_x, mouse_y)):
-                        print(f"BACK clicked at ({mouse_x}, {mouse_y}) - returning to main UI")
-                        return
+                        print(f"BACK clicked at ({mouse_x}, {mouse_y}) - minimizing window (staying alive)")
+                        try:
+                            # Minimize the pygame window so the main UI can resume foreground
+                            pygame.display.iconify()
+                        except Exception:
+                            pass
+                        # Try to bring the main KAIRA UI to the foreground (Windows)
+                        try:
+                            if os.name == 'nt':
+                                import ctypes
+                                import ctypes.wintypes as wintypes
+
+                                user32 = ctypes.windll.user32
+                                EnumWindows = user32.EnumWindows
+                                EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+                                found = False
+
+                                @EnumWindowsProc
+                                def _enum(hwnd, lParam):
+                                    if not user32.IsWindowVisible(hwnd):
+                                        return True
+                                    length = user32.GetWindowTextLengthW(hwnd)
+                                    if length == 0:
+                                        return True
+                                    buf = ctypes.create_unicode_buffer(length + 1)
+                                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                                    title = buf.value
+                                    # Look for KAIRA window caption
+                                    if 'KAIRA' in title:
+                                        SW_RESTORE = 9
+                                        user32.ShowWindow(hwnd, SW_RESTORE)
+                                        try:
+                                            user32.SetForegroundWindow(hwnd)
+                                        except Exception:
+                                            pass
+                                        # mark found in outer scope
+                                        nonlocal found
+                                        found = True
+                                        return False
+                                    return True
+
+                                EnumWindows(_enum, 0)
+                        except Exception as e:
+                            print(f"⚠️  Could not bring KAIRA UI to front: {e}")
+
+                        # Signal we should go back to waiting state without exiting process
+                        go_back = True
+                        # Wait briefly to avoid accidental immediate re-activation
+                        time.sleep(0.2)
+                        break
+                    
+                        
+                        
                     elif capture_btn_rect.collidepoint((mouse_x, mouse_y)):
                         print(f"CAPTURE clicked at ({mouse_x}, {mouse_y})")
                         capture_clicked = True
@@ -633,6 +686,10 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
             pygame.display.flip()
             clock.tick(60)
             
+        # If user clicked BACK, skip capture workflow and return to waiting loop
+        if go_back:
+            continue
+
         # --- Countdown and capture ---
         print("\n=== STARTING COUNTDOWN ===")
         countdown_font = pygame.font.Font(None, 120)  # Large font for countdown text

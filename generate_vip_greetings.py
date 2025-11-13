@@ -91,7 +91,21 @@ VIP_GREETINGS = {
         I'm KAIRA, your AI assistant for the institute. I'm here to answer questions about academics, 
         events, or anything else you'd like to know. How may I assist you?""",
     
-    "Ajay_Batish": """Good evening, Ajay Batish sir. It's nice to meet you. Today, we proudly commence the 50th edition of Saturnalia — Thapar's annual cultural and technical fest. Five decades of innovation, creativity, and celebration have brought us here, and the legacy continues to shine brighter than ever!"""
+    "Ajay_Batish": """Good evening, Ajay Batish sir. It's nice to meet you. Today, we proudly commence the 50th edition of Saturnalia — Thapar's annual cultural and technical fest. Five decades of innovation, creativity, and celebration have brought us here, and the legacy continues to shine brighter than ever!""",
+    
+    "RR_Vederah": """Good evening, Mr. R. R. Vederah sir! It is a great honor to welcome you to Saturnalia 2025. 
+        You are the Chairman of the Board of Governors at Thapar Institute of Engineering & Technology, 
+        Welcome to the 50th edition of Saturnalia! This golden jubilee celebration runs from November 13th to 16th, 
+        marking five decades of innovation, creativity, and student excellence. 
+        
+        This year's festival is truly special. We have the vibrant Street Fest on November 13th, 
+        immersive Experivista experience zones from 14th to 16th, and spectacular Artist Nights featuring 
+        renowned playback singers Shalmali Kholgade on November 15th and Javed Ali on November 16th.
+        This celebration embodies everything Thapar stands for — innovation meeting tradition, 
+        technical excellence paired with creative expression, and students pushing boundaries in every field.
+        
+        I'm KAIRA, your AI assistant. I'm here to answer any questions about the institute, 
+        our Saturnalia events, or guide you through the campus. """
 }
 
 

@@ -86,6 +86,19 @@ class KAIRAUI:
         # ZMQ frame receiver thread (started lazily)
         self.camera_thread_started = False
         self.camera_receiver_thread = None
+        
+        # --- Animated scroll button ---
+        scroll_btn_size = 70
+        self.scroll_button_rect = pygame.Rect(
+            self.screen_width // 2 - scroll_btn_size // 2,
+            self.screen_height - scroll_btn_size - 50,
+            scroll_btn_size,
+            scroll_btn_size
+        )
+        self.scroll_button_bounce = 0  # Animation: 0 to 10 pixels
+        self.scroll_button_bounce_direction = 1  # 1 = down, -1 = up
+        self.target_scroll = 0  # For smooth scrolling
+        self.scroll_speed = 0.15  # Interpolation speed
 
         print("KAIRA UI initialized.")   
 
@@ -96,6 +109,15 @@ class KAIRAUI:
         
         # Decay visual amplitude
         self.normalized_amplitude *= (1.0 - 4.0 * dt)
+        
+        # Update scroll button bounce animation
+        self.scroll_button_bounce += 0.08 * self.scroll_button_bounce_direction
+        if self.scroll_button_bounce >= 12:
+            self.scroll_button_bounce = 12
+            self.scroll_button_bounce_direction = -1
+        elif self.scroll_button_bounce <= 0:
+            self.scroll_button_bounce = 0
+            self.scroll_button_bounce_direction = 1
 
         # Get latest state from core
         core_state = self.core.get_state()
@@ -264,16 +286,20 @@ class KAIRAUI:
         text_rect = text_surf.get_rect(center=self.mic_button_rect.center)
         surface.blit(text_surf, text_rect)
         
-        # Scroll hint
-        hint_font = pygame.font.SysFont("Arial", 20)
-        hint_text = "⬇️ Scroll DOWN to access Camera Service"
-        hint_surf = hint_font.render(hint_text, True, (120, 120, 120))
-        hint_rect = hint_surf.get_rect(center=(self.screen_width // 2, self.screen_height - 30))
-        bg_rect = hint_rect.inflate(20, 10)
-        bg_surf = pygame.Surface(bg_rect.size, pygame.SRCALPHA)
-        bg_surf.fill((0, 0, 0, 150))
-        surface.blit(bg_surf, bg_rect)
-        surface.blit(hint_surf, hint_rect)
+        # Animated scroll button (only show when on main page)
+        if self.scroll_y < 100:  # Only show on dashboard page
+            mouse_pos = pygame.mouse.get_pos()
+            bounce_offset_rect = self.scroll_button_rect.move(0, int(self.scroll_button_bounce))
+            is_hover = bounce_offset_rect.collidepoint(mouse_pos)
+            
+            self.draw_scroll_button(surface, bounce_offset_rect, is_hover)
+            
+            # "Go to Sat-Booth" text below button
+            scroll_text_font = pygame.font.SysFont("Arial", 18, bold=True)
+            scroll_text = scroll_text_font.render("Go to Sat-Booth", True, (0, 200, 255) if is_hover else (150, 150, 150))
+            scroll_text_rect = scroll_text.get_rect(center=(self.screen_width // 2, 
+                                                            bounce_offset_rect.bottom + 20))
+            surface.blit(scroll_text, scroll_text_rect)
 
     def draw_wrapped_text_on_surface(self, surface, text, font, color, center_x, bottom_y, max_width):
         """Helper function to draw word-wrapped text on a given surface"""
@@ -297,6 +323,47 @@ class KAIRAUI:
                 center=(center_x, bottom_y - i * line_height - line_height // 2)
             )
             surface.blit(line_surf, line_rect)
+    
+    def draw_scroll_button(self, surface, rect, is_hover):
+        """Draw animated scroll button with glow effect"""
+        center = rect.center
+        radius = rect.width // 2
+        
+        # Shadow
+        shadow_offset = 4
+        pygame.draw.circle(surface, (0, 0, 0, 80), 
+                          (center[0] + shadow_offset, center[1] + shadow_offset), 
+                          radius)
+        
+        # Glow effect when hovering
+        if is_hover:
+            for i in range(3):
+                glow_radius = radius + 8 - i * 3
+                glow_alpha = 60 - i * 20
+                glow_surf = pygame.Surface((glow_radius * 2, glow_radius * 2), pygame.SRCALPHA)
+                pygame.draw.circle(glow_surf, (0, 200, 255, glow_alpha), (glow_radius, glow_radius), glow_radius)
+                surface.blit(glow_surf, (center[0] - glow_radius, center[1] - glow_radius))
+        
+        # Main button circle with gradient effect
+        button_color = (0, 200, 255) if is_hover else (0, 180, 230)
+        pygame.draw.circle(surface, button_color, center, radius)
+        pygame.draw.circle(surface, (255, 255, 255, 30), center, radius - 2)
+        pygame.draw.circle(surface, (0, 150, 200), center, radius, 3)
+        
+        # Double chevron arrows (animated)
+        arrow_offset = int(self.scroll_button_bounce * 0.3)
+        chevron_points_1 = [
+            (center[0] - 15, center[1] - 8 + arrow_offset),
+            (center[0], center[1] + 2 + arrow_offset),
+            (center[0] + 15, center[1] - 8 + arrow_offset)
+        ]
+        chevron_points_2 = [
+            (center[0] - 15, center[1] + 2 + arrow_offset),
+            (center[0], center[1] + 12 + arrow_offset),
+            (center[0] + 15, center[1] + 2 + arrow_offset)
+        ]
+        pygame.draw.lines(surface, (255, 255, 255), False, chevron_points_1, 4)
+        pygame.draw.lines(surface, (255, 255, 255), False, chevron_points_2, 4)
 
     # ---------------- Scrollable content helpers ----------------
     def start_camera_receiver_thread(self):
@@ -575,20 +642,20 @@ class KAIRAUI:
                         self.core.start_recording()
                     # Keyboard scrolling
                     if event.key == pygame.K_UP:
-                        self.scroll_y = max(0, self.scroll_y - 100)
-                        print(f"⬆️ UP arrow: scroll_y = {self.scroll_y}")
+                        self.target_scroll = max(0, self.target_scroll - 100)
+                        print(f"⬆️ UP arrow: target_scroll = {self.target_scroll}")
                     elif event.key == pygame.K_DOWN:
-                        self.scroll_y = min(self.max_scroll, self.scroll_y + 100)
-                        print(f"⬇️ DOWN arrow: scroll_y = {self.scroll_y}")
-                        if self.scroll_y > 0:
+                        self.target_scroll = min(self.max_scroll, self.target_scroll + 100)
+                        print(f"⬇️ DOWN arrow: target_scroll = {self.target_scroll}")
+                        if self.target_scroll > 0:
                             self.start_camera_receiver_thread()
                 
                 # Mouse wheel scrolling
                 elif event.type == pygame.MOUSEWHEEL:
                     scroll_amount = event.y * 50  # Scroll sensitivity
-                    self.scroll_y = max(0, min(self.max_scroll, self.scroll_y - scroll_amount))
-                    print(f"�️ Mouse wheel: scroll_y = {self.scroll_y}")
-                    if self.scroll_y > 0:
+                    self.target_scroll = max(0, min(self.max_scroll, self.target_scroll - scroll_amount))
+                    print(f"🖱️ Mouse wheel: target_scroll = {self.target_scroll}")
+                    if self.target_scroll > 0:
                         self.start_camera_receiver_thread()
                 
                 # Scrollbar dragging and button clicks
@@ -597,8 +664,15 @@ class KAIRAUI:
                     if scrollbar_rect.collidepoint(event.pos):
                         self.scrollbar_dragging = True
                         self.scrollbar_drag_start_y = event.pos[1] - scrollbar_rect.y
+                    # Handle scroll button click (only on page 1)
+                    elif self.scroll_y < 100:
+                        bounce_offset_rect = self.scroll_button_rect.move(0, int(self.scroll_button_bounce))
+                        if bounce_offset_rect.collidepoint(event.pos):
+                            print("📸 Scroll button clicked - Going to Sat-Booth...")
+                            self.target_scroll = self.max_scroll
+                            self.start_camera_receiver_thread()
                     # Handle mic button click (only on page 1)
-                    elif self.scroll_y < self.screen_height / 2 and self.mic_button_rect.collidepoint(event.pos):
+                    if self.scroll_y < self.screen_height / 2 and self.mic_button_rect.collidepoint(event.pos):
                         print("Microphone button clicked!")
                         self.core.start_recording()
                     # Handle camera launch button click (only on page 2)
@@ -628,6 +702,12 @@ class KAIRAUI:
             # --- END MODIFIED ---
             
             self.update_animations(dt)
+            
+            # Smooth scroll interpolation
+            if abs(self.target_scroll - self.scroll_y) > 0.5:
+                self.scroll_y += (self.target_scroll - self.scroll_y) * self.scroll_speed
+            else:
+                self.scroll_y = self.target_scroll
             
             # Create a large virtual canvas for all content
             canvas = pygame.Surface((self.screen_width, self.total_content_height))

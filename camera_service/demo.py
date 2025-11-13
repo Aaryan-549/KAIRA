@@ -18,7 +18,8 @@ pygame.init()
 info = pygame.display.Info()
 DISPLAY_WIDTH = min(info.current_w, 1920)
 DISPLAY_HEIGHT = min(info.current_h, 1080)
-FULLSCREEN_MODE = False  # Use windowed mode to avoid overflow
+# Use fullscreen by default; dialogs fall back if unsupported
+FULLSCREEN_MODE = True
 
 SIGNATURE_RECT_WIDTH = 900
 SIGNATURE_RECT_HEIGHT = 250
@@ -154,6 +155,9 @@ def resize_frame_without_stretch(frame, target_w, target_h):
 
 
 
+
+
+
 def detect_red_banner(frame_img: Image.Image):
     rgba = frame_img.convert("RGBA")
     rgb = np.array(rgba)[..., :3]
@@ -282,7 +286,7 @@ def paste_signature_on_frame(counter, framed_photo_path, signature_img, output_f
 def pygame_signature_rect():
     pygame.init()
     if FULLSCREEN_MODE:
-        flags = pygame.NOFRAME
+        flags = pygame.FULLSCREEN
     else:
         flags = 0
     screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)
@@ -461,7 +465,7 @@ def display_signed_photo_with_button(signed_photo_path: str, duration: int = 4):
     img_rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
     pygame.init()
     if FULLSCREEN_MODE:
-        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN)
     else:
         screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("Your Signed Photo")
@@ -488,7 +492,7 @@ def display_qr_code_with_button(qr_path):
     pygame.init()
     qr_img = pygame.image.load(qr_path)
     if FULLSCREEN_MODE:
-        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN)
     else:
         screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("QR Code")
@@ -529,9 +533,9 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
 
     countdown_imgs = preload_countdown_images()
     pygame.init()
-    # Use NOFRAME for borderless fullscreen window (more compatible than FULLSCREEN)
+    # Use FULLSCREEN for immersive experience (fallback to windowed if unavailable)
     if FULLSCREEN_MODE:
-        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.NOFRAME)
+        screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), pygame.FULLSCREEN)
     else:
         screen = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT))
     pygame.display.set_caption("Live Camera Feed")
@@ -557,6 +561,8 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
     
     # Capture button (centered at bottom)
     capture_btn_rect = pygame.Rect(DISPLAY_WIDTH // 2 - 150, DISPLAY_HEIGHT - 150, 300, 70)
+    # Back button (bottom-left) - allows returning to main UI without taking a photo
+    back_btn_rect = pygame.Rect(50, DISPLAY_HEIGHT - 150, 200, 70)
     font_btn = pygame.font.Font(None, 48)
     
     # Debug: Check countdown images
@@ -582,7 +588,11 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
                     return
                 if ev.type == pygame.MOUSEBUTTONDOWN and ev.button == 1:
                     mouse_x, mouse_y = pygame.mouse.get_pos()
-                    if capture_btn_rect.collidepoint((mouse_x, mouse_y)):
+                    # Back button click -> return to main UI (exit demo)
+                    if back_btn_rect.collidepoint((mouse_x, mouse_y)):
+                        print(f"BACK clicked at ({mouse_x}, {mouse_y}) - returning to main UI")
+                        return
+                    elif capture_btn_rect.collidepoint((mouse_x, mouse_y)):
                         print(f"CAPTURE clicked at ({mouse_x}, {mouse_y})")
                         capture_clicked = True
                     else:
@@ -616,6 +626,9 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
             mouse_pos = pygame.mouse.get_pos()
             hover = capture_btn_rect.collidepoint(mouse_pos)
             draw_button(screen, capture_btn_rect, "CAPTURE", font_btn, hover)
+            # Draw back button (left side)
+            back_hover = back_btn_rect.collidepoint(mouse_pos)
+            draw_button(screen, back_btn_rect, "BACK", font_btn, back_hover)
                 
             pygame.display.flip()
             clock.tick(60)
@@ -641,7 +654,7 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
 
                 # Draw background
                 screen.blit(bg_img, (0, 0))
-                
+
                 # Resize frame to fit camera preview
                 fr2_resized = resize_frame_without_stretch(fr2, camera_preview_rect.width, camera_preview_rect.height)
 
@@ -683,7 +696,7 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
         if photo is None:
             print("ERROR: Capture failed: no frame available")
             return  # or break
-
+        # Save captured photo as-is (no auto-rotation)
         counter += 1
         photo_path = os.path.join(photos_dir, f"{counter}.jpg")
         cv2.imwrite(photo_path, photo)
@@ -700,7 +713,7 @@ def live_video_capture_and_workflow(frame_path=FRAME_IMAGE_PATH):
             """Signature capture with automatic save on inactivity timeout"""
             pygame.init()
             if FULLSCREEN_MODE:
-                flags = pygame.NOFRAME
+                flags = pygame.FULLSCREEN
             else:
                 flags = 0
             screen_sig = pygame.display.set_mode((DISPLAY_WIDTH, DISPLAY_HEIGHT), flags)

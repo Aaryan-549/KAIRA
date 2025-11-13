@@ -19,13 +19,21 @@ class KAIRAUI:
     def __init__(self, core):
         self.core = core
         pygame.init()
-        
+
+        # Try fullscreen by default (safe fallback to 1280x720)
+        try:
+            info = pygame.display.Info()
+            self.screen = pygame.display.set_mode((info.current_w, info.current_h), pygame.FULLSCREEN)
+        except Exception:
+            self.screen = pygame.display.set_mode((1280, 720))
+
         # Auto-start camera services
         self.camera_services_started = False
         self.start_camera_services()
         
-        # Screen setup
-        self.screen = pygame.display.set_mode((1280, 720))
+        # Screen setup (if not set above)
+        if not hasattr(self, 'screen'):
+            self.screen = pygame.display.set_mode((1280, 720))
         self.screen_width, self.screen_height = self.screen.get_size()
         pygame.display.set_caption("KAIRA (Waiting for 'hey kaira')")
         
@@ -75,17 +83,21 @@ class KAIRAUI:
         self.scroll_y = 0  # Current scroll position (0 = top, screen_height = bottom page)
         self.max_scroll = self.screen_height  # Can scroll down one full screen
         
-        # Scrollbar appearance
-        self.scrollbar_width = 12
-        self.scrollbar_color = (100, 100, 100)
-        self.scrollbar_hover_color = (150, 150, 150)
-        self.scrollbar_drag_color = (200, 200, 200)
+        # Scrollbar appearance: make it wider for touch but invisible visually
+        # Keep the hit area large so touch pens can reliably hit it
+        self.scrollbar_width = 40
+        # We intentionally do not draw visible colors to keep it invisible
+        self.scrollbar_color = (0, 0, 0, 0)
+        self.scrollbar_hover_color = (0, 0, 0, 0)
+        self.scrollbar_drag_color = (0, 0, 0, 0)
         self.scrollbar_dragging = False
         self.scrollbar_drag_start_y = 0
         
         # ZMQ frame receiver thread (started lazily)
         self.camera_thread_started = False
         self.camera_receiver_thread = None
+        # Overlay message when launching external services (e.g., photo booth)
+        self.overlay_message = None
 
         print("KAIRA UI initialized.")   
 
@@ -425,23 +437,9 @@ class KAIRAUI:
         """Draw the scrollbar."""
         if self.max_scroll <= 0:
             return  # No scrollbar needed if content fits
-        
-        scrollbar_rect = self.get_scrollbar_rect()
-        
-        # Background track
-        track_rect = pygame.Rect(self.screen_width - self.scrollbar_width, 0, self.scrollbar_width, self.screen_height)
-        pygame.draw.rect(self.screen, (40, 40, 40), track_rect)
-        
-        # Scrollbar thumb
-        mouse_pos = pygame.mouse.get_pos()
-        if self.scrollbar_dragging:
-            color = self.scrollbar_drag_color
-        elif scrollbar_rect.collidepoint(mouse_pos):
-            color = self.scrollbar_hover_color
-        else:
-            color = self.scrollbar_color
-        
-        pygame.draw.rect(self.screen, color, scrollbar_rect, border_radius=6)
+        # Intentionally do not draw visible scrollbar; keep hit area for touch input
+        # This keeps the scrollbar invisible but touch-sensitive (hitbox is returned by get_scrollbar_rect)
+        return
     
     def start_camera_services(self):
         """Auto-start camera services (serve_camera.py and camera_recv.py) on UI launch"""
@@ -509,23 +507,58 @@ class KAIRAUI:
         import subprocess
         import sys
         import os
-        
-        try:
-            # Get the path to camera_service directory
-            camera_service_dir = os.path.join(os.path.dirname(__file__), 'camera_service')
-            demo_path = os.path.join(camera_service_dir, 'demo.py')
-            
-            # Launch in separate process (non-blocking) with camera_service as working directory
-            subprocess.Popen([sys.executable, 'demo.py'], 
-                           cwd=camera_service_dir,
-                           creationflags=subprocess.CREATE_NEW_CONSOLE if os.name == 'nt' else 0)
-            
-            print("✅ Camera service launched successfully!")
-            print("📸 Photo booth should open in a new window")
-            
-        except Exception as e:
-            print(f"❌ Error launching camera service: {e}")
-            print("Make sure camera services are running (start_camera_services.py)")
+        import socket
+
+        # Run launcher logic in background so UI remains responsive
+        def _launch_thread():
+            try:
+                # Ensure camera services are started
+                try:
+                    self.start_camera_services()
+                except Exception:
+                    pass
+
+                # Show overlay message while waiting for services
+                self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
+
+                # Wait for ZMQ/TCP port 5555 to become available
+                port_open = False
+                for _ in range(40):  # ~20 seconds max (40 * 0.5s)
+                    try:
+                        with socket.create_connection(("127.0.0.1", 5555), timeout=0.5):
+                            port_open = True
+                            break
+                    except Exception:
+                        time.sleep(0.5)
+
+                # Choose pythonw if available (to hide console on Windows)
+                kaira_dir = os.path.dirname(__file__)
+                venv_pythonw = os.path.join(kaira_dir, '.venv', 'Scripts', 'pythonw.exe')
+                if os.path.exists(venv_pythonw):
+                    python_exec = venv_pythonw
+                else:
+                    # fallback to sys.executable; attempt to hide console via CREATE_NO_WINDOW
+                    python_exec = sys.executable
+
+                camera_service_dir = os.path.join(os.path.dirname(__file__), 'camera_service')
+
+                # Launch demo hidden (no console). Redirect output to DEVNULL.
+                creationflags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+                try:
+                    subprocess.Popen([python_exec, 'demo.py'], cwd=camera_service_dir,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                     creationflags=creationflags)
+                    print("✅ Camera service launched successfully (hidden)")
+                except Exception as e:
+                    print(f"❌ Error launching camera service: {e}")
+
+            finally:
+                # Clear overlay after a short delay so user sees the message
+                time.sleep(0.5)
+                self.overlay_message = None
+
+        t = threading.Thread(target=_launch_thread, daemon=True)
+        t.start()
     
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button - toggles talk/stop."""
@@ -648,6 +681,15 @@ class KAIRAUI:
             
             # Draw scrollbar on top
             self.draw_scrollbar()
+            # Draw overlay message if set (e.g., Opening SAT-PHOTO-BOOTH...)
+            if self.overlay_message:
+                overlay = pygame.Surface((self.screen_width, self.screen_height), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, 170))
+                self.screen.blit(overlay, (0, 0))
+                font_overlay = pygame.font.SysFont('Arial', 40, bold=True)
+                msg_surf = font_overlay.render(self.overlay_message, True, (255, 255, 255))
+                msg_rect = msg_surf.get_rect(center=(self.screen_width // 2, self.screen_height // 2))
+                self.screen.blit(msg_surf, msg_rect)
             
             pygame.display.flip()
 

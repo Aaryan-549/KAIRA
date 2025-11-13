@@ -87,11 +87,11 @@ class KAIRAUI:
         self.camera_thread_started = False
         self.camera_receiver_thread = None
         
-        # --- Animated scroll button ---
+        # --- Animated scroll button (upper left corner) ---
         scroll_btn_size = 70
         self.scroll_button_rect = pygame.Rect(
-            self.screen_width // 2 - scroll_btn_size // 2,
-            self.screen_height - scroll_btn_size - 50,
+            20,  # 20px from left edge
+            20,  # 20px from top
             scroll_btn_size,
             scroll_btn_size
         )
@@ -294,11 +294,11 @@ class KAIRAUI:
             
             self.draw_scroll_button(surface, bounce_offset_rect, is_hover)
             
-            # "Go to Sat-Booth" text below button
-            scroll_text_font = pygame.font.SysFont("Arial", 18, bold=True)
-            scroll_text = scroll_text_font.render("Go to Sat-Booth", True, (0, 200, 255) if is_hover else (150, 150, 150))
-            scroll_text_rect = scroll_text.get_rect(center=(self.screen_width // 2, 
-                                                            bounce_offset_rect.bottom + 20))
+            # "Go to Sat-Booth" text below button (centered under the button in upper right)
+            scroll_text_font = pygame.font.SysFont("Arial", 14, bold=True)
+            scroll_text = scroll_text_font.render("Go to Sat-Booth", True, (0, 208, 255) if is_hover else (0, 150, 200))
+            scroll_text_rect = scroll_text.get_rect(center=(bounce_offset_rect.centerx, 
+                                                            bounce_offset_rect.bottom + 15))
             surface.blit(scroll_text, scroll_text_rect)
 
     def draw_wrapped_text_on_surface(self, surface, text, font, color, center_x, bottom_y, max_width):
@@ -325,7 +325,7 @@ class KAIRAUI:
             surface.blit(line_surf, line_rect)
     
     def draw_scroll_button(self, surface, rect, is_hover):
-        """Draw animated scroll button with glow effect"""
+        """Draw animated scroll button - solid blue"""
         center = rect.center
         radius = rect.width // 2
         
@@ -341,14 +341,14 @@ class KAIRAUI:
                 glow_radius = radius + 8 - i * 3
                 glow_alpha = 60 - i * 20
                 glow_surf = pygame.Surface((glow_radius * 2, glow_radius * 2), pygame.SRCALPHA)
-                pygame.draw.circle(glow_surf, (0, 200, 255, glow_alpha), (glow_radius, glow_radius), glow_radius)
+                pygame.draw.circle(glow_surf, (0, 220, 255, glow_alpha), (glow_radius, glow_radius), glow_radius)
                 surface.blit(glow_surf, (center[0] - glow_radius, center[1] - glow_radius))
         
-        # Main button circle with gradient effect
-        button_color = (0, 200, 255) if is_hover else (0, 180, 230)
+        # Main button circle - solid blue
+        button_color = (0, 220, 255) if is_hover else (0, 208, 255)  # Solid bright blue
         pygame.draw.circle(surface, button_color, center, radius)
-        pygame.draw.circle(surface, (255, 255, 255, 30), center, radius - 2)
-        pygame.draw.circle(surface, (0, 150, 200), center, radius, 3)
+        # Lighter border for depth
+        pygame.draw.circle(surface, (100, 230, 255), center, radius, 2)
         
         # Double chevron arrows (animated)
         arrow_offset = int(self.scroll_button_bounce * 0.3)

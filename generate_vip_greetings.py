@@ -106,6 +106,55 @@ VIP_GREETINGS = {
         
         I'm KAIRA, your AI assistant. I'm here to answer any questions about the institute, 
         our Saturnalia events, or guide you through the campus. """
+,
+    # --- SATHACK specific greetings ---
+    "Sathack_Welcome": """Hello and welcome everyone to SATHACK — the heart of innovation at Saturnalia! 
+        We're thrilled to have brilliant students, mentors, and industry partners gathered for this overnight hackathon. 
+        Collaborate hard, build fast, and remember: this is a place to learn, experiment, and surprise yourself. 
+        Use the resources around you, ask for help from mentors, and enjoy the community energy. 
+        On behalf of Thapar Institute, welcome to SATHACK — let the hacking begin!""",
+
+    "Meenakshi_Rana_Sathack": """Good evening, Meenakshi Rana ma'am. KAIRA here — I recognize you. 
+        Thank you for inaugurating SATHACK. Your presence inspires the participants to push boundaries. 
+        As always, you know the deal: encourage mentorship, celebrate clever solutions, and cheer on every team. 
+        We're grateful for your support — now let the hackathon commence!""",
+
+    "RR_Vederah_Sathack": """Good evening, Mr. R. R. Vederah. Welcome to SATHACK at Saturnalia. 
+        As Chairman of the Board of Governors, your encouragement helps foster industry-academia partnerships and student innovation. 
+        We invite you to witness the creativity on display — disruptive ideas, rapid prototypes, and collaborative spirit. 
+        Thank you for supporting initiatives like SATHACK that prepare students for the future.""",
+
+    "Padmakumar_Nair_Sathack": """Good evening, Professor Padmakumar Nair. Welcome to SATHACK. 
+        Your academic guidance has shaped many student projects; we hope you enjoy seeing students apply classroom learning to real problems. 
+        Please enjoy the demonstrations and share your insights with our budding innovators.""",
+
+    "Ajay_Batish_Sathack": """Good evening, Ajay Batish sir. Welcome to SATHACK. 
+        As we kick off this intense, creative sprint, we thank you for your support of Saturnalia and its events. 
+        Enjoy the energy, the builds, and the late-night problem-solving — it’s where ideas are born.""",
+
+    "KAIRA_Intro": """Hello! I am KAIRA — your friendly AI assistant from Thapar Institute of Engineering & Technology. 
+        I can help with event schedules, directions on campus, and answering questions about Saturnalia and SATHACK. 
+        Ask me anything — from where the next workshop is to who's performing tonight. I'm here to help and make your experience smooth and fun.""",
+    
+    # --- Saturnalia Inauguration Greetings (Short, under 30 seconds) ---
+    "Meenakshi_Rana_Inauguration": """Good evening everyone! It's an honor to have Meenakshi Rana ma'am inaugurating the 50th edition of Saturnalia. 
+        Your presence marks the beginning of four incredible days of innovation, creativity, and celebration. Let Saturnalia begin!""",
+    
+    "Ajay_Batish_Inauguration": """Welcome Ajay Batish sir to Saturnalia 2025! 
+        As we commence the 50th edition of Thapar's premier festival, we thank you for your support. 
+        Let the celebration of talent, technology, and tradition begin!""",
+    
+    "RR_Vederah_Inauguration": """Good evening Mr. R. R. Vederah sir! 
+        As Chairman of the Board of Governors, we're honored to have you inaugurate Saturnalia's golden jubilee. 
+        Five decades of excellence start now. Let the festival begin!""",
+    
+    "Padmakumar_Nair_Inauguration": """Welcome Professor Padmakumar Nair to Saturnalia 2025! 
+        Your academic leadership inspires us. Thank you for inaugurating this celebration of student innovation and creativity. 
+        Let the festivities commence!""",
+    
+    "KAIRA_Crowd_Welcome": """Hello everyone! I'm KAIRA, your AI assistant for Saturnalia 2025! 
+        Welcome to the 50th edition of Thapar's biggest festival. I'm here to help you navigate events, answer questions, 
+        and make your experience unforgettable. From Street Fest to Artist Nights, from SatHack to SatWalk — let's make this golden jubilee amazing together!""",
 }
 
 

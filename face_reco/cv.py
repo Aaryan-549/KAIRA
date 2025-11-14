@@ -99,8 +99,8 @@ def main():
     frame_socket = context.socket(zmq.SUB)
     print("Connecting to ZMQ frame publisher...")
     frame_socket.connect(socket_url)
-    frame_socket.subscribe(b"camera_1")
-    print("Subscribed to 'camera_1'. Waiting for frames...")
+    frame_socket.subscribe(b"camera_0")
+    print("Subscribed to 'camera_0'. Waiting for frames...")
     
     # 2. ZMQ PUBLISHER (Sends Identity)
     identity_publisher = context.socket(zmq.PUB)

@@ -24,8 +24,8 @@ class KAIRAUI:
         self.camera_services_started = False
         self.start_camera_services()
         
-        # Screen setup
-        self.screen = pygame.display.set_mode((1280, 720))
+        # Screen setup - Fullscreen mode
+        self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         self.screen_width, self.screen_height = self.screen.get_size()
         pygame.display.set_caption("KAIRA (Waiting for 'hey kaira')")
         

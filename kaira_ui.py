@@ -60,6 +60,8 @@ class KAIRAUI:
         self.last_sentence_time = 0
         self.normalized_amplitude = 0.0
         self.listening_state = 'WAITING'
+        # Expose TTS playback flag for debug overlay
+        self.tts_playback_active = False
 
         # --- Add a microphone button (top right corner) ---
         self.mic_button_rect = pygame.Rect(self.screen_width - 200, 20, 180, 60)
@@ -135,6 +137,8 @@ class KAIRAUI:
         self.kaira_response_text = core_state['kaira_response_text']
         self.is_final_sentence = core_state['is_final_sentence']
         self.is_kaira_speaking = core_state['is_kaira_speaking']
+        # New: read TTS playback active flag from core state
+        self.tts_playback_active = core_state.get('tts_playback_active', False)
         self.last_sentence_time = core_state['last_sentence_time']
         
         if self.listening_state == 'WAITING':
@@ -305,6 +309,22 @@ class KAIRAUI:
             scroll_text_rect = scroll_text.get_rect(center=(bounce_offset_rect.centerx, 
                                                             bounce_offset_rect.bottom + 15))
             surface.blit(scroll_text, scroll_text_rect)
+
+        # Debug overlay: show TTS and speaking state (small, unobtrusive)
+        debug_bg = (10, 10, 10, 180)
+        try:
+            dbg_surf = pygame.Surface((220, 48), pygame.SRCALPHA)
+            dbg_surf.fill((20, 20, 20, 180))
+            status_font = pygame.font.SysFont("Arial", 14, bold=True)
+            speak_text = f"Kaira speaking: {'YES' if self.is_kaira_speaking else 'NO'}"
+            tts_text = f"TTS active: {'YES' if self.tts_playback_active else 'NO'}"
+            s1 = status_font.render(speak_text, True, (255,200,200) if self.is_kaira_speaking else (180,180,180))
+            s2 = status_font.render(tts_text, True, (180,200,255) if self.tts_playback_active else (180,180,180))
+            dbg_surf.blit(s1, (8, 6))
+            dbg_surf.blit(s2, (8, 26))
+            surface.blit(dbg_surf, (12, 12))
+        except Exception:
+            pass
 
     def draw_wrapped_text_on_surface(self, surface, text, font, color, center_x, bottom_y, max_width):
         """Helper function to draw word-wrapped text on a given surface"""
@@ -721,8 +741,9 @@ class KAIRAUI:
                             self.start_camera_receiver_thread()
                     # Handle mic button click (only on page 1)
                     if self.scroll_y < self.screen_height / 2 and self.mic_button_rect.collidepoint(event.pos):
-                        print("Microphone button clicked!")
-                        self.core.start_recording()
+                        # Delegate to the centralized mic click handler which
+                        # toggles between start/stop based on current state.
+                        self.handle_mic_button_click(event)
                     # Handle camera launch button click (only on page 2)
                     elif self.scroll_y > self.screen_height / 2 and hasattr(self, 'camera_launch_btn'):
                         # Adjust click position for scroll

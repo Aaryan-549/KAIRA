@@ -2,6 +2,15 @@ import cv2
 import dlib
 import numpy as np
 import os
+import sys
+
+# Fix Windows console encoding for emoji support
+if sys.platform == 'win32':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except AttributeError:
+        import io
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 # ✅ Load heavy models ONCE (on module import)
 face_detector = dlib.get_frontal_face_detector()

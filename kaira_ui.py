@@ -20,12 +20,11 @@ class KAIRAUI:
         self.core = core
         pygame.init()
 
-        # Try fullscreen by default (safe fallback to 1280x720)
+        # Use windowed mode by default (1280x720)
         try:
-            info = pygame.display.Info()
-            self.screen = pygame.display.set_mode((info.current_w, info.current_h), pygame.FULLSCREEN)
-        except Exception:
             self.screen = pygame.display.set_mode((1280, 720))
+        except Exception:
+            self.screen = pygame.display.set_mode((800, 600))
 
         # Auto-start camera services
         self.camera_services_started = False

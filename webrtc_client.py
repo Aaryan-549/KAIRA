@@ -11,7 +11,7 @@ from aiortc import RTCPeerConnection, RTCSessionDescription
 logger = logging.getLogger(__name__)
 
 class WebRTCClient:
-    def __init__(self, audio_queue: queue.Queue, server_url="http://localhost:8081/offer"):
+    def __init__(self, audio_queue: queue.Queue, server_url="http://localhost:8082/offer"):
         self.server_url = server_url
         self.audio_queue = audio_queue
         self.pc = None

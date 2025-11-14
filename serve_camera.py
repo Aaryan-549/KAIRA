@@ -216,6 +216,9 @@ async def offer(request):
                 pcs.discard(pc)
                 print("🔌 Peer connection closed")
 
+        # First, set the remote description to understand what the client wants
+        await pc.setRemoteDescription(offer)
+
         # Add SINGLE shared webcam track (reuses persistent camera)
         try:
             webcam_track = WebcamTrack()
@@ -230,7 +233,17 @@ async def offer(request):
                 text=json.dumps({"error": f"Camera initialization failed: {str(e)}"})
             )
 
-        await pc.setRemoteDescription(offer)
+        # Fix transceiver directions before creating answer
+        # This handles cases where the client's offer doesn't properly set directions
+        for transceiver in pc.getTransceivers():
+            if transceiver.sender and transceiver.sender.track:
+                # Ensure the transceiver has a valid direction
+                if transceiver._offerDirection is None:
+                    transceiver._offerDirection = "recvonly"  # Client wants to receive only
+                if transceiver.direction is None:
+                    transceiver.direction = "sendonly"  # We're sending only
+
+        # Now create and set the answer
         answer = await pc.createAnswer()
         await pc.setLocalDescription(answer)
 

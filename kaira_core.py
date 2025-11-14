@@ -78,6 +78,11 @@ class KAIRACore:
             target=self._audio_playback_worker,
             daemon=True
         )
+        # Flag to indicate TTS playback is active and STT is paused
+        self._tts_playback_active = False
+        # Track if a recording was active before TTS started so we can resume
+        # it when TTS finishes.
+        self._was_recording_before_tts = False
         self.webrtc_client = WebRTCClient(self.audio_playback_queue)
         
         print("KAIRA Core initialized.")
@@ -96,6 +101,11 @@ class KAIRACore:
                 chunk = self.audio_playback_queue.get(timeout=1.0)
                 if chunk is None:
                     break
+                # If we receive audio bytes (TTS from AI) and we haven't
+                # already paused the STT processing, pause it now so we
+                # don't accidentally transcribe KAIRA's own voice.
+                if isinstance(chunk, (bytes, bytearray)) and not self._tts_playback_active:
+                    self._pause_stt_for_tts()
                 if self.playback_stream:
                     self.playback_stream.write(chunk)
             except queue.Empty:
@@ -109,6 +119,72 @@ class KAIRACore:
             self.playback_stream.stop_stream()
             self.playback_stream.close()
         logger.info("Audio playback worker stopped.")
+
+    def _pause_stt_for_tts(self):
+        """Pause STT when Kaira begins speaking (TTS playback).
+
+        This prevents the system from transcribing KAIRA's own audio and
+        from accepting wake-word triggers while Kaira speaks.
+        """
+        # Mark that we are actively playing TTS
+        self._tts_playback_active = True
+
+        # Ensure UI/wake logic knows KAIRA is speaking now
+        try:
+            with self.state_lock:
+                self.state['is_kaira_speaking'] = True
+        except Exception:
+            pass
+        # Stop any active user recording
+        if self.is_recording:
+            logger.info("Stopping active user recording because Kaira is speaking.")
+            # Remember that we were recording so we can resume after TTS
+            self._was_recording_before_tts = True
+            self.stop_recording()
+
+        # Stop the STT processor
+        if self.stt_processor and getattr(self.stt_processor, 'is_running', False):
+            logger.info("Pausing STT for TTS playback to avoid self-transcription.")
+            try:
+                self.stt_processor.stop()
+            except Exception as e:
+                logger.error(f"Error while pausing STT: {e}")
+
+    def _resume_stt_after_tts(self):
+        """Resume STT after Kaira stops speaking.
+
+        This will restart the RealtimeSTT recorder so the user can speak
+        again immediately after the assistant finishes.
+        """
+        # Only resume if we were the ones who paused STT
+        if not self._tts_playback_active:
+            return
+
+        # Ensure the AI is truly finished speaking
+        with self.state_lock:
+            if self.state.get('is_kaira_speaking', False):
+                # Still speaking.
+                return
+
+        try:
+            if not self.is_listening:
+                logger.info("Not resuming STT: core is not listening.")
+                return
+
+            if self.stt_processor and not getattr(self.stt_processor, 'is_running', False):
+                logger.info("Resuming STT after TTS playback finished.")
+                self.stt_processor.start()
+            # If the user was recording before Kaira spoke, resume that
+            # recording after Kaira stops speaking.
+            if getattr(self, '_was_recording_before_tts', False):
+                logger.info("Resuming user recording that was active before TTS.")
+                # Reset before calling start to avoid race-conditions
+                self._was_recording_before_tts = False
+                self.start_recording()
+        except Exception as e:
+            logger.error(f"Error while resuming STT: {e}")
+        finally:
+            self._tts_playback_active = False
 
     def _transcription_subscriber_worker(self):
         """Listens for AI text and updates the state."""
@@ -128,6 +204,12 @@ class KAIRACore:
                         self.state['kaira_response_text'] += text_chunk
                     elif data['type'] == 'final':
                         self.state['is_kaira_speaking'] = False
+                        # Kaira finished speaking — attempt to restart STT
+                        # so the user can reply immediately.
+                        try:
+                            self._resume_stt_after_tts()
+                        except Exception as e:
+                            logger.error(f"Failed to resume STT after TTS: {e}")
                         self.state['last_sentence_time'] = time.time()
             except zmq.ZMQError as e:
                 if not self.is_listening:

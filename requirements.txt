@@ -13,9 +13,10 @@ google-genai
 fastapi
 uvicorn
 requests
+llama-cpp-python
 python-dotenv
 RealtimeSTT
-# dlib
+dlib
 openwakeword
 # Camera service dependencies
 qrcode

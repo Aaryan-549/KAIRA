@@ -53,11 +53,11 @@ class KAIRACore:
         self.input_stream = None
 
         # --- Recording Timeout Settings ---
-        self.recording_timeout = 30.0  # 30 seconds max recording time
+        self.recording_timeout = 10.0  # 10 seconds max recording time
         self.recording_timer = None
 
         # --- Noise Filter Settings ---
-        self.noise_threshold = 200  # RMS threshold for noise filtering (lowered from 500)
+        self.noise_threshold = 0 # RMS threshold for noise filtering (very sensitive)
         self.min_speech_chunks = 3  # Need 3 consecutive chunks above threshold to consider it speech
         self.consecutive_speech_chunks = 0  # Counter for consecutive chunks above threshold
         self.speech_detected = False  # Flag to track if we've detected actual speech

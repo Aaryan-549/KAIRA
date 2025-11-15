@@ -154,7 +154,7 @@ class WebcamTrack(VideoStreamTrack):
     def __init__(self):
         super().__init__()
         # Get or create the shared camera singleton
-        self.shared_camera = SharedCameraCapture(camera_index=0)
+        self.shared_camera = SharedCameraCapture(camera_index=1)  # Updated to Logitech webcam
         self.shared_camera.acquire()
         print(f"✅ WebcamTrack created (using shared camera)")
 

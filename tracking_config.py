@@ -6,7 +6,7 @@ Connection settings for Jetson Nano and tracking parameters
 # --- Jetson Nano Ethernet Configuration ---
 JETSON_IP = "192.168.10.2"   # Jetson Nano's Ethernet IP address
 JETSON_PORT = 6000           # Communication port
-CONNECTION_TIMEOUT = 100000       # Connection timeout in seconds
+CONNECTION_TIMEOUT = None          # No connection timeout - keep alive until KAIRA stops
 
 # --- Tracking Service API Configuration ---
 TRACKING_SERVICE_HOST = "localhost"
@@ -46,7 +46,8 @@ print(f"🎯 Tracking Service: {TRACKING_SERVICE_HOST}:{TRACKING_SERVICE_PORT}")
 def send_yes_handshake(ip=JETSON_IP, port=JETSON_PORT, timeout=5):
     """
     Send YES handshake command to Jetson Nano
-    Returns: (success: bool, message: str)
+    NOTE: Connection stays open and is NOT closed - only closes when KAIRA stops
+    Returns: (success: bool, message: str, socket: socket or None)
     """
     import socket
 
@@ -77,21 +78,23 @@ def send_yes_handshake(ip=JETSON_IP, port=JETSON_PORT, timeout=5):
         except socket.timeout:
             print(f"⏱️  No response from Jetson (this is normal)")
 
-        # Close connection
-        client_socket.close()
-        print(f"✅ Handshake completed successfully!\n")
+        # Set socket to no timeout for persistent connection
+        client_socket.settimeout(None)
 
-        return True, "Handshake successful"
+        # Keep connection open - DO NOT close until KAIRA stops
+        print(f"🔗 Connection kept alive - will persist until KAIRA stops\n")
+
+        return True, "Handshake successful - connection alive", client_socket
 
     except socket.timeout:
         error_msg = f"Connection timeout - Jetson not responding at {ip}:{port}"
         print(f"❌ {error_msg}")
-        return False, error_msg
+        return False, error_msg, None
 
     except ConnectionRefusedError:
         error_msg = f"Connection refused - Jetson may not be running server at {ip}:{port}"
         print(f"❌ {error_msg}")
-        return False, error_msg
+        return False, error_msg, None
 
     except OSError as e:
         if "WinError 10051" in str(e) or "unreachable" in str(e).lower():
@@ -101,12 +104,12 @@ def send_yes_handshake(ip=JETSON_IP, port=JETSON_PORT, timeout=5):
         else:
             error_msg = f"Network error: {e}"
             print(f"❌ {error_msg}")
-        return False, error_msg
+        return False, error_msg, None
 
     except Exception as e:
         error_msg = f"Handshake failed: {e}"
         print(f"❌ {error_msg}")
-        return False, error_msg
+        return False, error_msg, None
 
 
 if __name__ == "__main__":
@@ -119,12 +122,20 @@ if __name__ == "__main__":
     print("="*60)
 
     # Send handshake
-    success, message = send_yes_handshake()
+    success, message, client_socket = send_yes_handshake()
 
     print("="*60)
     if success:
         print("✅ HANDSHAKE TEST PASSED")
+        print(f"🔗 Connection is alive and persistent")
+        print(f"⚠️  Remember to close socket when done: client_socket.close()")
     else:
         print("❌ HANDSHAKE TEST FAILED")
         print(f"   Reason: {message}")
     print("="*60 + "\n")
+
+    # Cleanup in test mode
+    if success and client_socket:
+        print("🧹 Cleaning up test connection...")
+        client_socket.close()
+        print("✅ Test connection closed")

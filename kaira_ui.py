@@ -131,11 +131,12 @@ class KAIRAUI:
         self.core = core
         pygame.init()
 
-        # Use windowed mode by default (1280x720)
+        # Use fullscreen mode
         try:
-            self.screen = pygame.display.set_mode((1280, 720))
+            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         except Exception:
-            self.screen = pygame.display.set_mode((800, 600))
+            # Fallback to windowed mode if fullscreen fails
+            self.screen = pygame.display.set_mode((1280, 720))
 
         # Auto-start camera services
         self.camera_services_started = False
@@ -145,7 +146,7 @@ class KAIRAUI:
         
         # Screen setup (if not set above)
         if not hasattr(self, 'screen'):
-            self.screen = pygame.display.set_mode((1280, 720))
+            self.screen = pygame.display.set_mode((0, 0), pygame.FULLSCREEN)
         self.screen_width, self.screen_height = self.screen.get_size()
         pygame.display.set_caption("KAIRA (Waiting for 'hey kaira')")
         
@@ -229,6 +230,7 @@ class KAIRAUI:
 
         # Tracking service state
         self.tracking_process = None  # Track the tracking service process
+        self.jetson_socket = None     # Persistent socket connection to Jetson Nano
 
         print("KAIRA UI initialized.")   
 
@@ -965,6 +967,17 @@ class KAIRAUI:
                     self.tracking_process.terminate()
                     self.tracking_process = None
 
+                    # Close Jetson Nano socket connection
+                    if self.jetson_socket:
+                        try:
+                            print("🔌 Closing Jetson Nano connection...")
+                            self.jetson_socket.close()
+                            self.jetson_socket = None
+                            print("✅ Jetson connection closed")
+                        except Exception as socket_err:
+                            print(f"⚠️ Error closing Jetson socket: {socket_err}")
+                            self.jetson_socket = None
+
                     # Show overlay message
                     self.overlay_message = "Tracking Service STOPPED"
                     def _clear():
@@ -975,6 +988,13 @@ class KAIRAUI:
             except Exception as e:
                 print(f"⚠️ Error stopping tracking service: {e}")
                 self.tracking_process = None
+                # Also close socket on error
+                if self.jetson_socket:
+                    try:
+                        self.jetson_socket.close()
+                    except:
+                        pass
+                    self.jetson_socket = None
 
         # Launch tracking service with handshake
         def _launch_thread():
@@ -983,7 +1003,7 @@ class KAIRAUI:
                 self.overlay_message = "Sending YES Handshake..."
                 print("🤝 Sending YES handshake to Jetson Nano...")
 
-                success, message = send_yes_handshake()
+                success, message, self.jetson_socket = send_yes_handshake()
 
                 if not success:
                     # Handshake failed
@@ -1308,6 +1328,16 @@ class KAIRAUI:
         """Clean up UI resources"""
         # Close web renderer if open
         self.close_web_renderer()
+
+        # Close Jetson Nano socket if connected
+        if self.jetson_socket:
+            try:
+                print("🔌 Closing Jetson Nano connection...")
+                self.jetson_socket.close()
+                self.jetson_socket = None
+                print("✅ Jetson connection closed")
+            except Exception as e:
+                print(f"⚠️ Error closing Jetson socket: {e}")
 
         try:
             pygame.quit()

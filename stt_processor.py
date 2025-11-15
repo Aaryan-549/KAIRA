@@ -1,11 +1,8 @@
-# stt_processor.py
-
 import threading
 import logging
 import sys
 from RealtimeSTT import AudioToTextRecorder
 
-# --- Basic Setup (Unchanged) ---
 logging.basicConfig(
     level=logging.INFO,
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
@@ -15,36 +12,22 @@ logging.getLogger('faster_whisper').setLevel(logging.WARNING)
 logging.getLogger('RealtimeSTT').setLevel(logging.WARNING)
 
 class STTProcessor:
-    """
-    Manages the RealtimeSTT recorder.
-    Receives audio chunks manually.
-    """
     
-    # --- RECORDER CONFIG MODIFIED ---
     recorder_config = {
         'spinner': False,
-        'use_microphone': False, # <-- ROLLED BACK
-        # "input_device_index": 5,
-        'model': 'small',
+        'use_microphone': False,
+        'model': 'small.en',
         'language': 'en',
-        'silero_sensitivity': 0.5,
-        'webrtc_sensitivity': 1,
-        'post_speech_silence_duration': 0.5,
-        'min_length_of_recording': 0,
+        'silero_sensitivity': 0.4,
+        'webrtc_sensitivity': 3,
+        'post_speech_silence_duration': 0.7,
+        'min_length_of_recording': 0.3,
         'min_gap_between_recordings': 0,
-        'enable_realtime_transcription': True,
-        'realtime_processing_pause': 0,
-        'realtime_model_type': 'tiny.en',
-        # --- Wake Word Config REMOVED ---
+        'enable_realtime_transcription': False,
     }
 
-    def __init__(self, on_realtime_text, on_full_sentence_text): # <-- Removed wakeword callback
-        self.on_realtime_text = on_realtime_text
+    def __init__(self, on_full_sentence_text):
         self.on_full_sentence_text = on_full_sentence_text
-        
-        # --- Callbacks MODIFIED ---
-        self.recorder_config['on_realtime_transcription_stabilized'] = self._realtime_callback
-        # --- Removed wakeword callback ---
         
         logging.info("Initializing RealtimeSTT (manual audio feed)...")
         self.recorder = AudioToTextRecorder(**self.recorder_config)
@@ -53,40 +36,19 @@ class STTProcessor:
         self.is_running = False
         self.processing_thread = None
 
-    # --- wakeword_callback REMOVED ---
-
-    def _realtime_callback(self, text):
-        """Internal callback for RealtimeSTT (Unchanged)"""
-        if self.on_realtime_text:
-            self.on_realtime_text(text)
-
     def _processing_loop(self):
-        """
-        The main loop for the recorder thread.
-        """
         logging.info("STT processing thread started.")
         while self.is_running:
             try:
-                # This call will block until audio is fed
-                # and then silence is detected (when user releases spacebar)
                 full_sentence = self.recorder.text()
 
                 if full_sentence and self.is_running:
                     logging.info(f"Detected full sentence: {full_sentence}")
-                    logging.info(f"🔍 DEBUG: Callback exists: {self.on_full_sentence_text is not None}")
-                    logging.info(f"🔍 DEBUG: is_running: {self.is_running}")
                     if self.on_full_sentence_text:
-                        logging.info(f"🔍 DEBUG: About to call callback with text: '{full_sentence}'")
                         try:
                             self.on_full_sentence_text(full_sentence)
-                            logging.info(f"✅ DEBUG: Callback executed successfully")
                         except Exception as e:
-                            logging.error(f"❌ DEBUG: Callback raised exception: {e}")
-                            logging.error(f"   Exception type: {type(e).__name__}")
-                            import traceback
-                            logging.error(traceback.format_exc())
-                    else:
-                        logging.warning(f"⚠️ DEBUG: Callback is None, cannot execute!")
+                            logging.error(f"Callback error: {e}")
                 
             except Exception as e:
                 if self.is_running:
@@ -97,7 +59,6 @@ class STTProcessor:
         logging.info("STT processing thread stopped.")
 
     def start(self):
-        """Starts the STT processing thread (Unchanged)"""
         if self.is_running:
             return
         self.is_running = True
@@ -106,7 +67,6 @@ class STTProcessor:
         logging.info("RealtimeSTT recorder is waiting for audio...")
 
     def stop(self):
-        """Stops the STT processing thread (Unchanged)"""
         if not self.is_running:
             return
         logging.info("Stopping STT processor...")
@@ -117,11 +77,7 @@ class STTProcessor:
             self.processing_thread.join(timeout=2.0)
         logging.info("STT processor stopped.")
 
-    # --- feed_audio method ADDED BACK ---
     def feed_audio(self, audio_chunk):
-        """
-        Feeds a raw audio chunk (bytes) to the recorder.
-        """
         if self.is_running and audio_chunk:
             try:
                 self.recorder.feed_audio(audio_chunk)

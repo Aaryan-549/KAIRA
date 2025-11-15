@@ -22,3 +22,4 @@ qrcode
 pillow
 pandas
 openpyxl
+opencv-python

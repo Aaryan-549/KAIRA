@@ -2,18 +2,18 @@ import cv2
 import dlib
 import numpy as np
 import os
+from pathlib import Path
 
-# ✅ Load heavy models ONCE (on module import)
+BASE_DIR = Path(__file__).parent
+FACE_ENCODER_PATH = BASE_DIR / "models" / "dlib_face_recognition_resnet_model_v1.dat"
+SHAPE_PREDICTOR_PATH = BASE_DIR / "models" / "shape_predictor_68_face_landmarks.dat"
+IMAGES_DIR = BASE_DIR / "images"
+
 face_detector = dlib.get_frontal_face_detector() #type: ignore
-face_encoder = dlib.face_recognition_model_v1( "/Users/ishan/dev/kaira_software_local/face_reco/models/dlib_face_recognition_resnet_model_v1.dat")   #type: ignore
-shape_predictor = dlib.shape_predictor("/Users/ishan/dev/kaira_software_local/face_reco/models/shape_predictor_68_face_landmarks.dat") #type: ignore
-
-# Base directory for known faces
-base_dir = "/Users/ishan/dev/kaira_software_local/face_reco/images"
-
+face_encoder = dlib.face_recognition_model_v1(str(FACE_ENCODER_PATH)) #type: ignore
+shape_predictor = dlib.shape_predictor(str(SHAPE_PREDICTOR_PATH)) #type: ignore
 
 def load_people_images(base_dir):
-    """Return dict of person_name -> list of image paths."""
     people = {}
     for person_name in os.listdir(base_dir):
         folder = os.path.join(base_dir, person_name)
@@ -27,9 +27,7 @@ def load_people_images(base_dir):
                 people[person_name] = image_paths
     return people
 
-
 def get_face_descriptor(image_paths):
-    """Compute average descriptor for a list of face images."""
     descriptors = []
     for path in image_paths:
         img = cv2.imread(path)
@@ -42,11 +40,9 @@ def get_face_descriptor(image_paths):
             descriptors.append(descriptor)
     return np.mean(descriptors, axis=0) if descriptors else None
 
-
-# ✅ Preload known faces ONCE
 def preload_known_faces():
     print("Loading known faces...")
-    people = load_people_images(base_dir)
+    people = load_people_images(IMAGES_DIR)
     known_faces = {}
     for name, paths in people.items():
         desc = get_face_descriptor(paths)
@@ -56,13 +52,9 @@ def preload_known_faces():
     print(f"✅ Total known faces: {len(known_faces)}")
     return known_faces
 
-
-# Keep global cache
 known_faces = preload_known_faces()
 
-
 def process_identity_from_frame(frame):
-    """Recognize identity from frame using preloaded models and faces."""
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     faces = face_detector(gray, 1)
     identified_person = "Unknown"
@@ -72,7 +64,7 @@ def process_identity_from_frame(frame):
         shape = shape_predictor(frame, dlib.rectangle(x, y, x + w, y + h)) #type: ignore
         descriptor = np.array(face_encoder.compute_face_descriptor(frame, shape))
 
-        identity, min_distance = "Unknown", 0.4  # threshold
+        identity, min_distance = "Unknown", 0.4
 
         for name, stored_desc in known_faces.items():
             distance = np.linalg.norm(stored_desc - descriptor)

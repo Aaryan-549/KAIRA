@@ -5,9 +5,8 @@ import numpy as np
 import zmq.asyncio
 from aiortc import RTCPeerConnection, RTCSessionDescription
 
-# ✅ WINDOWS COMPATIBLE: Use TCP instead of IPC
-socket_url = "tcp://127.0.0.1:5555"  # Changed from tcp://127.0.0.1:5555
-camera_server_url = "http://localhost:8081"  # Changed to 8081 to avoid Steam conflict
+socket_url = "tcp://127.0.0.1:5555"
+camera_server_url = "http://localhost:9000"
 
 def create_frame_message(frame, topic, send_time):
     """Create a ZMQ message with frame data and metadata."""
@@ -33,7 +32,7 @@ async def publish_video(track, topic, socket):
                 await socket.send_multipart(message)
                 
                 frame_count += 1
-                if frame_count % 100 == 0:
+                if frame_count % 1000 == 0:
                     print(f"✅ Published {frame_count} frames on {topic.decode()}")
                     
             except Exception as e:

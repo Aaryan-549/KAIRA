@@ -1,5 +1,3 @@
-# webrtc_client.py
-
 import asyncio
 import json
 import logging
@@ -21,7 +19,6 @@ class WebRTCClient:
         self.loop_ready_event = threading.Event()
 
     def _start_event_loop(self):
-        """Runs the asyncio event loop in a separate thread."""
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
         self.loop_ready_event.set()
@@ -31,7 +28,6 @@ class WebRTCClient:
             self.loop.close()
 
     def start(self):
-        """Starts the WebRTC client thread."""
         if self._is_running:
             return
         self._is_running = True
@@ -41,7 +37,6 @@ class WebRTCClient:
         asyncio.run_coroutine_threadsafe(self.connect(), self.loop)
 
     def stop(self):
-        """Stops the WebRTC client and its event loop."""
         if not self._is_running or not self.loop:
             return
         self._is_running = False
@@ -56,15 +51,10 @@ class WebRTCClient:
         logger.info("WebRTC client stopped.")
 
     async def connect(self):
-        """The main async connection logic."""
-        
         while self._is_running:
             try:
                 self.pc = RTCPeerConnection()
                 
-                # --- THIS IS THE FIX ---
-                
-                # 1. Create the data channel *first*.
                 logger.info("WebRTC: Creating data channel 'audio'")
                 channel = self.pc.createDataChannel("audio")
                 channel.binaryType = "arraybuffer"
@@ -72,24 +62,15 @@ class WebRTCClient:
                 @channel.on("open")
                 def on_open():
                     logger.info("WebRTC: Data Channel is OPEN.")
-                    # This doesn't mean the server has set its
-                    # 'active_data_channel' yet, just that the
-                    # WebRTC-level connection is open.
                     
                 @channel.on("message")
                 def on_message(message):
-                    # This is where we receive the audio bytes
                     if isinstance(message, bytes):
                         self.audio_queue.put(message)
                 
                 @channel.on("close")
                 def on_close():
                     logger.warn("WebRTC: Data Channel CLOSED.")
-
-                # The @pc.on("datachannel") listener is REMOVED
-                # because the client *creates*, it doesn't *receive*.
-                
-                # --- END OF FIX ---
 
                 @self.pc.on("connectionstatechange")
                 async def on_connectionstatechange():
@@ -117,11 +98,10 @@ class WebRTCClient:
                 await self.pc.setRemoteDescription(answer)
                 logger.info("WebRTC: Connection established (answer received).")
                 
-                # We are now connected. The loop will exit.
                 return 
 
             except Exception as e:
                 logger.error(f"WebRTC connection failed: {e}. Retrying in 3s...")
                 if self.pc:
-                    await self.pc.close() # Close the failed PC object
+                    await self.pc.close()
                 await asyncio.sleep(3)

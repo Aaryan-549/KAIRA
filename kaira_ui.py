@@ -42,19 +42,19 @@ if QTWEBENGINE_AVAILABLE:
             self.is_loaded = False
 
             # Create QApplication if it doesn't exist
-            if QApplication.instance() is None:
-                self.qapp = QApplication(sys.argv)
+            if QApplication.instance() is None: # type: ignore
+                self.qapp = QApplication(sys.argv) # type: ignore
             else:
-                self.qapp = QApplication.instance()
+                self.qapp = QApplication.instance() # type: ignore
 
             # Create offscreen webview
-            self.webview = QWebEngineView()
+            self.webview = QWebEngineView() # type: ignore
             self.webview.resize(width, height)
 
             # Enable features
             settings = self.webview.settings()
-            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True)
-            settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True)
+            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True) # type: ignore
+            settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True) # type: ignore
 
             # Connect load finished signal
             self.webview.loadFinished.connect(self._on_load_finished)

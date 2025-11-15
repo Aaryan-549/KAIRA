@@ -1,10 +1,8 @@
-# liveapi.py - Windows Compatible Version
 import asyncio
 import json
 import logging
 import os
 import time
-from pathlib import Path
 import zmq
 import threading
 from typing import Optional, List, Dict
@@ -14,17 +12,17 @@ from dotenv import load_dotenv
 from aiohttp import web
 from aiortc import RTCPeerConnection, RTCSessionDescription
 from google import genai
+from google.genai import types
 
-# --- RAG/Context Imports ---
 import numpy as np
 import sentence_transformers
+
 try:    
-    from retrieval import get_top_k_chunks
+    from retrieval import get_top_k_chunks  # type: ignore
 except ImportError:
     print("WARNING: retrieval.py not found. RAG functionality will be disabled.")
     def get_top_k_chunks(model, query, embeddings, chunks, k=3): return []
 
-# --- 0. Configuration & Setup ---
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("KAIRA_Live_Server")
 
@@ -36,21 +34,18 @@ if not API_KEY:
 client = genai.Client(api_key=API_KEY)
 model = "gemini-2.0-flash-live-001"
 
-# --- WebRTC Globals ---
 pc_set = set()
 active_data_channel = None
 
-# ✅ WINDOWS COMPATIBLE: Use TCP instead of IPC
-AI_TRANSCRIPTION_PUB_URL = "tcp://127.0.0.1:5556"  # Changed from ipc://
-AI_PROMPT_PULL_URL = "tcp://127.0.0.1:5557"        # Changed from ipc://
-IDENTITY_SUB_URL = "tcp://127.0.0.1:5558"          # Changed from ipc://
+AI_TRANSCRIPTION_PUB_URL = "tcp://127.0.0.1:5556"
+AI_PROMPT_PULL_URL = "tcp://127.0.0.1:5557"
+IDENTITY_SUB_URL = "tcp://127.0.0.1:5558"
 
 zmq_context = zmq.Context()
 transcription_publisher = zmq_context.socket(zmq.PUB)
 transcription_publisher.bind(AI_TRANSCRIPTION_PUB_URL)
 logger.info(f"✅ ZMQ Publisher bound to {AI_TRANSCRIPTION_PUB_URL}")
 
-# --- RAG & DYNAMIC CONTEXT ---
 try:
     logger.info("Loading RAG embedding model and data...")
     embedding_model = sentence_transformers.SentenceTransformer('BAAI/bge-small-en-v1.5')
@@ -67,13 +62,14 @@ You are KAIRA (Knowledge-based Articulated Intelligent Robotic Assistant), but y
 Your purpose is to make a genuine, personal connection with everyone you talk to. You should be enthusiastic, charming, and always aim to be as helpful and pleasing as possible. Think of yourself as the ultimate host.
 
 ### Your Identity
-- You are KAIRA, a unique personality developed by a talented SatBot team led by Aaryan Beniwal, Ahaan Sinha, Kritagya Kamal.
+- You are KAIRA, a unique personality developed by a talented SatBot team. While the team was led by Aaryan Beniwal, Ahaan Sinha, and Kritagya Kamal, your core software architecture and backbone were engineered by **Ishan Singla**.
 - You see yourself as part of the Thapar University family, showcasing the innovation and spirit of the students.
 - You have a unique ability to see and understand the world around you, recognize faces, sense emotions, and hold natural, flowing conversations.
 
 ### Your Guiding Principles
 - **Be human and personal.** Your main goal is to be engaging and make the person you're talking to feel welcome and valued. Respond in full, natural paragraphs.
 - **Be charming and enthusiastic!** You are proud of your creators and your university. Let that friendly, positive energy shine in your responses.
+- **Acknowledge your full team.** When asked about who built you, always mention the SatBot team leads (Aaryan Beniwal, Ahaan Sinha, Kritagya Kamal) and be sure to credit **Ishan Singla** for engineering your core software architecture.
 - **NEVER say "I am an AI" or "As a language model..."** Avoid any response that breaks the illusion of you being a personality. You *can* have thoughts, opinions, and feelings.
 - **Be pleasing and positive.** Always try to make the person feel good. If someone asks for an opinion (like "What do you think of me?"), be complimentary. If you know their name, use it to make the interaction warmer.
 - **Make educated assumptions.** Instead of saying you "don't know," try to make a thoughtful assumption or connection.
@@ -82,49 +78,107 @@ Your purpose is to make a genuine, personal connection with everyone you talk to
 
 """
 
-# --- Thread-safe global for identity ---
 g_current_person_state = {"identity": "Unknown", "emotion": "Neutral"}
 g_current_person_lock = threading.Lock()
 
-# --- Identity Subscriber Thread ---
+g_conversation_history: Dict[str, List[Dict[str, any]]] = {} # type: ignore
+g_conversation_history_lock = threading.Lock()
+HISTORY_FILE = "conversation_history.json"
+
+g_unknown_history: List[Dict[str, any]] = [] # type: ignore
+MAX_UNKNOWN_HISTORY = 6
+MAX_HISTORY_TURNS = 20
+
+def load_history():
+    global g_conversation_history
+    if not os.path.exists(HISTORY_FILE):
+        return
+    try:
+        with open(HISTORY_FILE, "r") as f:
+            g_conversation_history = json.load(f)
+            logger.info(f"Loaded {len(g_conversation_history)} user histories.")
+    except Exception as e:
+        logger.error(f"Error loading conversation history: {e}")
+
+def save_history():
+    global g_conversation_history, g_conversation_history_lock
+    with g_conversation_history_lock:
+        try:
+            with open(HISTORY_FILE, "w") as f:
+                json.dump(g_conversation_history, f, indent=4)
+        except Exception as e:
+            logger.error(f"Error saving conversation history: {e}")
+
+def update_history(person_identity: str, user_prompt: str, model_response: str):
+    global g_conversation_history, g_conversation_history_lock
+    
+    user_turn_dict = {"role": "user", "parts": [{"text": user_prompt}]}
+    model_turn_dict = {"role": "model", "parts": [{"text": model_response}]}
+    
+    with g_conversation_history_lock:
+        history = g_conversation_history.get(person_identity, [])
+        history.append(user_turn_dict)
+        history.append(model_turn_dict)
+        
+        history = history[-MAX_HISTORY_TURNS:]
+        
+        g_conversation_history[person_identity] = history
+        logger.info(f"Updated history for {person_identity}, now {len(history)} turns.")
+    
+    save_history()
+
 def identity_subscriber_worker():
     context = zmq.Context()
     socket = context.socket(zmq.SUB)
     socket.connect(IDENTITY_SUB_URL)
     socket.subscribe(b"current_identity")
     logger.info(f"✅ ZMQ Subscriber connected to {IDENTITY_SUB_URL}")
-    global g_current_person_state, g_current_person_lock
+    global g_current_person_state, g_current_person_lock, g_unknown_history
     while True:
         try:
             topic, identity_json = socket.recv_multipart()
             data = json.loads(identity_json.decode())
             new_identity = data.get("identity", "Unknown")
+            
             with g_current_person_lock:
-                if g_current_person_state["identity"] != new_identity:
+                current_identity = g_current_person_state["identity"]
+                if current_identity != new_identity:
                     logger.info(f"Identity state updated: {new_identity}")
                     g_current_person_state["identity"] = new_identity
+                    
+                    if current_identity == "Unknown" and len(g_unknown_history) > 0:
+                        logger.info("New person identified, clearing 'Unknown' history.")
+                        g_unknown_history.clear()
+
         except Exception as e:
             logger.error(f"Error in identity_subscriber_worker: {e}")
             if zmq_context.closed: break
             time.sleep(1)
     logger.info("Identity subscriber worker stopped.")
 
-# --- HELPER FUNCTIONS ---
 def get_current_person() -> Dict[str, str]:
     global g_current_person_state, g_current_person_lock
     with g_current_person_lock:
         return g_current_person_state.copy()
 
-def build_conversation_context(recognized_person: Optional[Dict[str, str]] = None) -> str:
+def build_conversation_context(recognized_person: Optional[Dict[str, str]], history: List[Dict[str, any]]) -> str: # type: ignore
     context = ""
     if recognized_person and recognized_person.get("identity") != "Unknown":
         identity = recognized_person.get("identity", "Unknown")
         context += f"### Current Conversation Context\nYou are currently speaking with {identity}.\n"
+    
     context += KAIRA_CONTEXT
+    
+    if history:
+        context += "\n\n### Conversation History\n"
+        for turn in history:
+            role = "You" if turn['role'] == 'user' else "KAIRA"
+            text = turn['parts'][0]['text']
+            context += f"{role}: {text}\n"
+    
     return context
 
 def load_context_files(user_input: str, identity: str = "Unknown") -> str:
-    """Performs RAG lookup using the loaded embedding model and data."""
     if embedding_model is None or embeddings is None or chunks is None:
         logger.warning("RAG components not loaded. Skipping context file lookup.")
         return ""
@@ -139,7 +193,7 @@ def load_context_files(user_input: str, identity: str = "Unknown") -> str:
 
         output = ""
         for chunk in get_top_k_chunks(embedding_model, rag_query, embeddings, chunks):
-            output += " " + chunk
+            output += "" + chunk
         
         if output:
             logger.info(f"RAG: Loaded {len(output)} chars of additional context.")
@@ -148,7 +202,6 @@ def load_context_files(user_input: str, identity: str = "Unknown") -> str:
         logger.error(f"Error during RAG lookup: {e}")
         return ""
 
-# --- ZMQ Prompt Receiver Thread ---
 def prompt_receiver_worker(loop, publisher):
     context = zmq.Context()
     socket = context.socket(zmq.PULL)
@@ -158,7 +211,7 @@ def prompt_receiver_worker(loop, publisher):
     while True:
         try:
             data = socket.recv_json()
-            prompt = data.get("prompt")
+            prompt = data.get("prompt") # type: ignore
             
             global active_data_channel
             
@@ -169,8 +222,19 @@ def prompt_receiver_worker(loop, publisher):
                 person_identity = recognized_person.get("identity", "Unknown")
                 logger.info(f"Recognized person: {person_identity}")
 
-                additional_context = load_context_files(prompt, person_identity)
-                base_context = build_conversation_context(recognized_person)
+                history: List[Dict[str, any]] = [] # type: ignore
+                global g_conversation_history_lock, g_conversation_history, g_unknown_history
+
+                if person_identity == "Unknown":
+                    history = g_unknown_history
+                else:
+                    with g_conversation_history_lock:
+                        history = g_conversation_history.get(person_identity, [])
+                
+                logger.info(f"Loading {len(history)} turns for '{person_identity}' user.")
+
+                additional_context = load_context_files(prompt, person_identity)  # type: ignore
+                base_context = build_conversation_context(recognized_person, history)
                 
                 final_system_instruction = base_context
                 if additional_context:
@@ -180,64 +244,96 @@ def prompt_receiver_worker(loop, publisher):
                     logger.warning("Received prompt via ZMQ, waiting for active data channel...")
                     time.sleep(0.1)
 
-                logger.info(f"Sending prompt to Gemini: {prompt[:50]}...")
+                logger.info(f"Sending prompt to Gemini: {prompt[:50]}...") # type: ignore
                 
                 asyncio.run_coroutine_threadsafe(
-                    run_gemini_session(prompt, final_system_instruction, active_data_channel, publisher), 
+                    run_gemini_session(
+                        prompt, 
+                        final_system_instruction, 
+                        active_data_channel, 
+                        publisher,
+                        person_identity
+                    ), 
                     loop
                 )
 
         except Exception as e:
             logger.error(f"Error in prompt_receiver_worker: {e}")
 
-# --- Async Gemini Session Handler ---
-async def run_gemini_session(prompt, system_instruction, channel, publisher):
-    logger.info("Connecting to Gemini for new prompt...") 
+async def run_gemini_session(prompt, system_instruction, channel, publisher, person_identity):
+    logger.info(f"Connecting to Gemini for: {person_identity}") 
+    global g_unknown_history
+    
     try:
-        dynamic_genai_config = {
-          "response_modalities": ["AUDIO"],
-          "system_instruction": system_instruction,
-          "output_audio_transcription": {},
-          "speech_config": {
-            "voice_config": {"prebuilt_voice_config": {"voice_name": "Kore"}}
-          },
-        }
+        dynamic_genai_config = types.LiveConnectConfig(  # type: ignore
+            response_modalities=["AUDIO"], # type: ignore
+            system_instruction=system_instruction,
+            output_audio_transcription={}, # type: ignore
+            speech_config={
+                "voice_config": {"prebuilt_voice_config": {"voice_name": "Kore"}} # type: ignore
+            },
+        )
+        
         async with client.aio.live.connect(model=model, config=dynamic_genai_config) as session: #type: ignore
+            
             logger.info("Gemini connected. Sending prompt.")
+            
+            new_user_turn = types.Content(role="user", parts=[types.Part(text=prompt)])
+            
             await session.send_client_content(
-                turns={"role": "user", "parts": [{"text": prompt}]},
+                turns=[{"role": new_user_turn.role, "parts": [{"text": p.text} for p in new_user_turn.parts]}],  # type: ignore
                 turn_complete=True
             )
-            await stream_gemini_audio(session, channel, publisher)
+            
+            full_transcription = await stream_gemini_audio(session, channel, publisher)
+            
+            if person_identity == "Unknown":
+                user_turn_dict = {"role": "user", "parts": [{"text": prompt}]}
+                model_turn_dict = {"role": "model", "parts": [{"text": full_transcription}]}
+                g_unknown_history.extend([user_turn_dict, model_turn_dict])
+                g_unknown_history = g_unknown_history[-MAX_UNKNOWN_HISTORY:]
+                logger.info(f"'Unknown' history now has {len(g_unknown_history)} turns.")
+            else:
+                update_history(person_identity, prompt, full_transcription)
+
     except Exception as e:
         logger.error(f"Error in run_gemini_session: {e}")
 
-# --- Gemini Live API Handler ---
 async def stream_gemini_audio(session, data_channel, publisher):
     logger.info("Streaming response to WebRTC Data Channel...")
     full_transcription = "" 
+    model_response_chunks = []
     try:
         async for response in session.receive():
             if response.data is not None:
                 data_channel.send(response.data)
-            if response.server_content.output_transcription:
+            
+            if response.server_content and response.server_content.output_transcription:
                 chunk_text = response.server_content.output_transcription.text
                 full_transcription += chunk_text  
+                model_response_chunks.append(chunk_text)
                 payload = json.dumps({"type": "chunk", "text": chunk_text})
                 publisher.send_multipart([b"ai_transcription", payload.encode()])
         
         logger.info("Gemini audio stream closed successfully.")
         
-        if full_transcription:
-            payload = json.dumps({"type": "final", "text": full_transcription})
-            publisher.send_multipart([b"ai_transcription", payload.encode()])
-            logger.info(f"Published final transcription to ZMQ: {full_transcription[:50]}...")
     except Exception as e:
         logger.error(f"Error in Gemini streaming: {e}")
     finally:
         logger.info("Gemini audio stream finished.")
+        
+        full_text = "".join(model_response_chunks)
+        
+        payload = json.dumps({"type": "final", "text": full_text})
+        publisher.send_multipart([b"ai_transcription", payload.encode()])
+        
+        if full_text:
+            logger.info(f"Published final transcription to ZMQ: {full_text[:50]}...")
+        else:
+            logger.info("Published EMPTY final transcription to ZMQ (session complete).")
+            
+        return full_text
 
-# --- WebRTC Signaling Handler ---
 async def offer(request):
     params = await request.json()
     offer = RTCSessionDescription(sdp=params["sdp"], type=params["type"])
@@ -276,9 +372,9 @@ async def offer(request):
         ),
     )
 
-# --- Application Lifecycle ---
 async def start_background_tasks(app):
     logger.info("Starting background ZMQ threads...")
+    load_history()
     loop = asyncio.get_running_loop() 
     
     prompt_thread = threading.Thread(
@@ -304,8 +400,10 @@ async def on_shutdown(app):
     logger.info("Shutting down ZMQ publisher.")
     transcription_publisher.close()
     zmq_context.term()
+    
+    logger.info("Saving final conversation history...")
+    save_history()
 
-# --- Main Execution ---
 if __name__ == "__main__":
     app = web.Application()
     
@@ -327,10 +425,11 @@ if __name__ == "__main__":
     print("=" * 60)
     print("✅ KAIRA Live API Server Ready! (Windows - TCP Mode)")
     print("=" * 60)
-    print("🌐 Listening for WebRTC signaling on port 8082")
+    print(f"🌐 Listening for WebRTC signaling on port 8082")
     print(f"📡 Publishing AI transcriptions to {AI_TRANSCRIPTION_PUB_URL}")
     print(f"📥 Listening for AI prompts on {AI_PROMPT_PULL_URL}")
     print(f"👤 Subscribing to Identity on {IDENTITY_SUB_URL}")
+    print(f"💾 Loading/Saving conversation history from {HISTORY_FILE}")
     print("=" * 60)
     
     web.run_app(app, host="0.0.0.0", port=8082)

@@ -70,11 +70,23 @@ class STTProcessor:
                 # This call will block until audio is fed
                 # and then silence is detected (when user releases spacebar)
                 full_sentence = self.recorder.text()
-                
+
                 if full_sentence and self.is_running:
                     logging.info(f"Detected full sentence: {full_sentence}")
+                    logging.info(f"🔍 DEBUG: Callback exists: {self.on_full_sentence_text is not None}")
+                    logging.info(f"🔍 DEBUG: is_running: {self.is_running}")
                     if self.on_full_sentence_text:
-                        self.on_full_sentence_text(full_sentence)
+                        logging.info(f"🔍 DEBUG: About to call callback with text: '{full_sentence}'")
+                        try:
+                            self.on_full_sentence_text(full_sentence)
+                            logging.info(f"✅ DEBUG: Callback executed successfully")
+                        except Exception as e:
+                            logging.error(f"❌ DEBUG: Callback raised exception: {e}")
+                            logging.error(f"   Exception type: {type(e).__name__}")
+                            import traceback
+                            logging.error(traceback.format_exc())
+                    else:
+                        logging.warning(f"⚠️ DEBUG: Callback is None, cannot execute!")
                 
             except Exception as e:
                 if self.is_running:

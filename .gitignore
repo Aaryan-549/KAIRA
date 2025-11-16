@@ -189,10 +189,9 @@ model/
 *.log
 
 # Ignore all images in camera_service's subfolders
-camera_service/*/**/*.png
-camera_service/*/**/*.jpg
-camera_service/*/**/*.jpeg
-camera_service/*/**/*.PNG
-camera_service/*/**/*.JPG
-camera_service/*/**/*.JPEG
+camera_service/framed_photos/
+camera_service/photos/
+camera_service/qr_codes/
+camera_service/signed_photos/
+
 

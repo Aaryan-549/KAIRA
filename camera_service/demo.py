@@ -116,7 +116,6 @@ def zmq_frame_receiver():
                     
                     with frame_lock:
                         latest_frame = frame
-                    print(f"Received frame: shape={frame.shape}, dtype={frame.dtype}")
                 except Exception as e:
                     print(f"Receive error: {e}")
                     

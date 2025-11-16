@@ -25,7 +25,6 @@ if os.environ.get('KAIRA_DEMO_MODE') != '1':
 else:
     KAIRACore = None  # Type hint only
 
-# Camera service integration (lightweight live-preview)
 from camera_service import demo as cam_demo
 
 # Qt WebEngine offscreen renderer
@@ -138,11 +137,7 @@ class KAIRAUI:
             # Fallback to windowed mode if fullscreen fails
             self.screen = pygame.display.set_mode((1280, 720))
 
-        # Auto-start camera services
-        self.camera_services_started = False
         self.demo_process = None  # Track the photo booth process
-        self.start_camera_services()
-        # Don't pre-warm demo - only pre-warm camera services
         
         # Screen setup (if not set above)
         if not hasattr(self, 'screen'):
@@ -190,8 +185,7 @@ class KAIRAUI:
         self.mic_button_text_talk = "Talk to Kaira"
         self.mic_button_text_stop = "Stop Kaira"
 
-        # --- Scrollable content with visible scrollbar ---
-        # Two-page layout: KAIRA dashboard (page 1) + Camera service (page 2)
+
         self.total_content_height = self.screen_height * 2  # 2 pages
         self.scroll_y = 0  # Current scroll position (0 = top, screen_height = bottom page)
         self.max_scroll = self.screen_height  # Can scroll down one full screen
@@ -820,67 +814,6 @@ class KAIRAUI:
         # This keeps the scrollbar invisible but touch-sensitive (hitbox is returned by get_scrollbar_rect)
         return
     
-    def start_camera_services(self):
-        """Auto-start camera services (serve_camera.py and camera_recv.py) on UI launch"""
-        import subprocess
-        import sys
-        import os
-        
-        if self.camera_services_started:
-            return
-        
-        try:
-            print("\n" + "="*70)
-            print("STARTING CAMERA SERVICES")
-            print("="*70)
-            
-            # Get the main KAIRA directory
-            kaira_dir = os.path.dirname(__file__)
-            
-            # Check if venv python exists
-            venv_python = os.path.join(kaira_dir, '.venv', 'Scripts', 'python.exe')
-            if os.path.exists(venv_python):
-                python_exe = venv_python
-                print(f"Using venv Python: {python_exe}")
-            else:
-                python_exe = sys.executable
-                print(f"Using system Python: {python_exe}")
-            
-            # Start serve_camera.py (WebRTC server on port 8081)
-            serve_camera_path = os.path.join(kaira_dir, 'serve_camera.py')
-            if os.path.exists(serve_camera_path):
-                subprocess.Popen(
-                    [python_exe, 'serve_camera.py'],
-                    cwd=kaira_dir,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0, # Explicitly hide console
-                )
-                print("✅ serve_camera.py started (WebRTC on port 8081)")
-                time.sleep(2)  # Give it time to start
-            else:
-                print(f"⚠️ serve_camera.py not found at {serve_camera_path}")
-            
-            # Start camera_recv.py (ZMQ publisher on port 5555)
-            camera_recv_path = os.path.join(kaira_dir, 'camera_recv.py')
-            if os.path.exists(camera_recv_path):
-                subprocess.Popen(
-                    [python_exe, 'camera_recv.py'],
-                    cwd=kaira_dir,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0, # Explicitly hide console
-                )
-                print("✅ camera_recv.py started (ZMQ publisher on port 5555)")
-                time.sleep(1)
-            else:
-                print(f"⚠️ camera_recv.py not found at {camera_recv_path}")
-            
-            self.camera_services_started = True
-            print("="*70)
-            print("CAMERA SERVICES READY")
-            print("="*70 + "\n")
-            
-        except Exception as e:
-            print(f"❌ Error starting camera services: {e}")
-            print("You can manually start them with: python start_camera_services.py")
-
     def launch_camera_service(self):
         """Launch the camera service photo booth when icon is clicked"""
         import subprocess
@@ -906,10 +839,6 @@ class KAIRAUI:
             pass
         def _launch_thread():
             try:
-                # Ensure camera services are started
-                self.start_camera_services()
-
-                # Show overlay message while launching
                 self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
 
                 # Wait for ZMQ port 5555 to be ready

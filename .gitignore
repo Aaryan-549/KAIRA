@@ -187,3 +187,12 @@ models/
 *.gguf
 model/
 *.log
+
+# Ignore all images in camera_service's subfolders
+camera_service/*/**/*.png
+camera_service/*/**/*.jpg
+camera_service/*/**/*.jpeg
+camera_service/*/**/*.PNG
+camera_service/*/**/*.JPG
+camera_service/*/**/*.JPEG
+

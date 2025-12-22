@@ -34,7 +34,7 @@ if not API_KEY:
     print("FATAL: Missing GENAI_API_KEY in environment."); exit(1)
 
 client = genai.Client(api_key=API_KEY)
-model = "gemini-2.0-flash-live-001"
+model = "gemini-2.0-flash-exp"
 
 # --- WebRTC Globals ---
 pc_set = set()

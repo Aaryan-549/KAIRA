@@ -10,18 +10,23 @@ import wave
 from pathlib import Path
 from dotenv import load_dotenv
 from google import genai
+import sys
+from typing import Optional
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("VIP_Greeting_Generator")
 
 load_dotenv()
 API_KEY = os.getenv("GENAI_API_KEY")
-if not API_KEY:
-    print("FATAL: Missing GENAI_API_KEY in environment.")
-    exit(1)
-
-client = genai.Client(api_key=API_KEY)
+USE_GENAI = True
+client: Optional[genai.Client] = None
 model = "gemini-2.0-flash-live-001"
+
+if not API_KEY:
+    print("WARN: Missing GENAI_API_KEY in environment. Falling back to text-output only.")
+    USE_GENAI = False
+else:
+    client = genai.Client(api_key=API_KEY)
 
 # Audio parameters from Gemini Live API
 SAMPLE_RATE = 24000  # 24kHz
@@ -155,6 +160,9 @@ VIP_GREETINGS = {
     "KAIRA_Crowd_Welcome": """Hello everyone! I'm KAIRA, your AI assistant for Saturnalia 2025! 
         Welcome to the 50th edition of Thapar's biggest festival. I'm here to help you navigate events, answer questions, 
         and make your experience unforgettable. From Street Fest to Artist Nights, from SatHack to SatWalk — let's make this golden jubilee amazing together!""",
+
+    # --- Additional VIP: Love Babbar (YouTuber) ---
+    "Love_Babbar": """Hello Love Babbar! Welcome to Saturnalia 2025 at Thapar Institute — we're delighted to have you. Your DS&A and interview-prep videos inspire thousands; I'm KAIRA and happy to help with schedules or record a quick shout-out. How can I assist?""",
 }
 
 
@@ -182,21 +190,36 @@ async def generate_greeting(person_name, greeting_text):
     chunk_counter = 0
     wf = None
     
+    # If GENAI client is unavailable, write a text fallback file instead of audio
+    if not USE_GENAI or client is None:
+        txt_file = OUTPUT_DIR / f"greeting_{person_name}.txt"
+        try:
+            with open(txt_file, 'w', encoding='utf-8') as f:
+                f.write(f"--- GREETING TEXT FOR {person_name} ---\n\n")
+                f.write(greeting_text)
+                f.write("\n\n[Note] GENAI API key not provided. Audio generation skipped.\n")
+            logger.info(f"Wrote text fallback for {person_name}: {txt_file}")
+            return True
+        except Exception as e:
+            logger.error(f"❌ Error writing fallback text for {person_name}: {e}")
+            return False
+
+    # Normal path: use Gemini Live to generate audio
     try:
         # Open wave file
         wf = wave.open(str(output_file), 'wb')
         wf.setnchannels(CHANNELS)
         wf.setsampwidth(SAMPLE_WIDTH)
         wf.setframerate(SAMPLE_RATE)
-        
+
         async with client.aio.live.connect(model=model, config=config) as session:
             # Send the greeting text with explicit instruction to read it all
             prompt = f"Please read this greeting aloud word for word:\n\n{greeting_text}"
             await session.send_client_content(
                 turns={"role": "user", "parts": [{"text": prompt}]},
-                turn_complete=True
+                turn_complete=True,
             )
-            
+
             # Receive and save audio
             async for response in session.receive():
                 if response.data is not None:
@@ -204,22 +227,25 @@ async def generate_greeting(person_name, greeting_text):
                     chunk_counter += 1
                     if chunk_counter % 20 == 0:
                         print(f"  Received {chunk_counter} chunks...", end='\r')
-        
+
         print()  # New line after progress
-        
+
         if chunk_counter == 0:
             logger.warning(f"No audio received for {person_name}")
             return False
         else:
             logger.info(f"✅ Generated {person_name}: {output_file} ({chunk_counter} chunks)")
             return True
-            
+
     except Exception as e:
         logger.error(f"❌ Error generating {person_name}: {e}")
         return False
     finally:
-        if wf:
-            wf.close()
+        try:
+            if wf:
+                wf.close()
+        except Exception:
+            pass
 
 
 async def generate_all_greetings():
@@ -251,4 +277,18 @@ async def generate_all_greetings():
 
 
 if __name__ == "__main__":
-    asyncio.run(generate_all_greetings())
+    # Allow passing specific VIP names on the command line.
+    args = sys.argv[1:]
+    if args:
+        # Generate only requested names (if present in VIP_GREETINGS)
+        async def run_selected():
+            for name in args:
+                text = VIP_GREETINGS.get(name)
+                if not text:
+                    print(f"[WARN] No greeting found for '{name}'")
+                    continue
+                await generate_greeting(name, text)
+
+        asyncio.run(run_selected())
+    else:
+        asyncio.run(generate_all_greetings())

@@ -1,0 +1,669 @@
+/*Piyush responsive css starts*/
+
+@media screen and (max-width: 550px) {
+    .about-wp {
+        /*margin-top: 61%;*/
+        margin-top: 0px;
+    }
+.custom-form{margin-top: 33%;position: inherit;}.about-wp{margin-top: 0px;}
+
+    #programmes {
+        /*width: 85%;*/
+        text-align: left;
+    }
+    .about-wp .text-wp {
+        width: 100%;
+    }
+    .fusion-wp {
+        background: #921a1c;
+        padding-bottom: 6%;
+        text-align: center;
+    }
+    .fusion-wp h2 {
+        font-size: 26px;
+    }
+    .yellow-band-border {
+        width: 100%;
+        text-align: center;
+    }
+    .yellow-band {
+        width: 100%;
+    }
+    .section3:before {
+        background-position: center;
+        background-size: contain;
+        /* background-size: 50%; */
+        top: 47rem;
+        width: 5rem;
+        left: 3%;
+        height: 20rem;
+    }
+    .academic-img {
+        float: none!important;
+        width: 100%;
+    }
+    .panel-body ul li {
+        border: hidden!important;
+        width: 100%;
+        display: block;
+        list-style: none;
+        border-bottom: 1px #ccc solid!important;
+    }
+    .panel-body ul li:last-child {
+        border: hidden!important;
+    }
+    #faculty .text-left {
+        text-align: center;
+    }
+    .section4 h2.heading-sub {
+        text-align: center;
+    }
+    .swiper-container {
+        padding: 0 0px;
+    }
+    .milestone ul li.li-margin-top {
+        /*margin-left: 2.5rem!important;*/
+        margin: 0 auto!important;
+        width: 100%;
+    }
+    .milestone ul li.li-margin-top h2 {
+        text-align: center;
+    }
+    .milestone-slider li.swiper-slide {
+        border: transparent;
+    }
+    .milestone-slider .mi-block {
+        /*margin-top: -0.7rem;*/
+    }
+    .milestone ul li.li-margin-top{
+        padding-top: 2.5rem;
+    }
+    .parallax::before {
+        display: none;
+        top: 20%;
+        right: calc(2.5rem + 30px);
+        left: unset;
+        transform: rotate(90deg);
+    }
+    .team-ui li {
+        width: 100%;
+        display: block;
+        border-right: hidden;
+        border-bottom: 1px solid #bdbdbd!important;
+        padding-top: 1.5rem;
+    }
+    .team-ui li:last-child {
+        border-bottom: hidden!important;
+    }
+    .alumni-thumb,
+    .news-thumb {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .team-wp .col-md-9 {
+        text-align: center;
+    }
+    .recruiters .nav-tabs li {
+        width: 100%;
+    }
+    .swiper-container .swiper-slide img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .heading,
+    .gradient-txt {
+        text-align: center;
+    }
+    .new-wp figure {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    .video-wp img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .campus-wp img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .footer {
+        background-position: inherit!important;
+        text-align: center;
+        background-size: cover!important;
+    }
+    .footer p {
+        padding-top: 15px;
+    }
+    .navbar.custom-nav.affix {
+        padding: 0 4%;
+        /*position: relative;*/
+    }
+    .navbar.custom-nav #navbar {
+        position: absolute;
+        right: 0rem;
+        margin-top: 0rem;
+        width: 100%;
+        padding: 0 3rem;
+        background-color: #921a1c;
+        max-height: 350px;
+        overflow-y: auto;
+    }
+    .navbar-default .navbar-toggle {
+        border-color: #fff;
+        transform: translateY(50%);
+    }
+    .navbar-default .navbar-toggle:focus,
+    .navbar-default .navbar-toggle:hover {
+        background-color: transparent;
+    }
+    .navbar-default .navbar-toggle .icon-bar {
+        background-color: #fff;
+    }
+    .headbg,
+    .alumi {
+        background-size: auto;
+    }
+    .section3 .panel-default>.panel-heading a {
+        width: 90%;
+        /*position: relative;*/
+    }
+    .section3 .panel-default>.panel-heading h4.panel-title {
+        position: relative;
+        font-size: 21px!important;
+    }
+    .section3 .panel-default>.panel-heading a:after {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        right: 7%;
+    }
+    .faculty-img,
+    .alumni-img {
+        width: 10rem;
+        height: 10rem;
+    }
+    .xs-text-center {
+        text-align: center;
+    }
+    .xs-text-left {
+        text-align: left;
+    }
+    .xs-mt-25rem {
+        margin-top: 2.5rem;
+    }
+    .xs-mb-25rem {
+        margin-bottom: 2.5rem;
+    }
+    .xs-pr-15 {
+        padding-right: 15px;
+    }
+    .xs-pl-0 {
+        padding-left: 0;
+    }
+
+    .navbar-nav>.active>a, .navbar-default .navbar-nav>.active>a:focus, .navbar-default .navbar-nav>.active>a:hover,
+    .custom-nav ul li a:after {
+        background: -webkit-linear-gradient(#5a5a5a, #000000)!important;
+    }
+
+    .navbar-nav>li{
+        width: fit-content;
+    }
+    .research-content h3{
+        font-size: 18px!important;
+    }
+    .section4 ul li:before, .research-content ul li:before, .slas-acad-list li:before, .cus-ul li:before{
+        top: 0.3rem;
+    }
+    .campus-thumb{
+        margin-bottom: 2.5rem;
+    }
+    .tslas-extend-date-sec{
+        display: none;
+    }
+    .xs-tslas-extend-date{
+        display: block;
+    }
+}
+
+@media (min-width: 551px) and (max-width: 991px) {
+    #programmes {
+        /*width: 85%;*/
+        text-align: left;
+    }
+    .about-wp .text-wp {
+        width: 100%;
+    }
+    .fusion-wp {
+        background: #921a1c;
+        padding-bottom: 6%;
+        text-align: center;
+    }
+    .fusion-wp h2 {
+        font-size: 26px;
+    }
+    .yellow-band-border {
+        width: 100%;
+        text-align: center;
+    }
+    .yellow-band {
+        width: 100%;
+    }
+    .academic-img {
+        float: none!important;
+        width: 100%;
+    }
+    #faculty .text-left {
+        text-align: center;
+    }
+    .section4 h2.heading-sub {
+        text-align: center;
+    }
+    .swiper-container {
+        padding: 0 0px;
+    }
+    .milestone ul li.li-margin-top {
+        padding-top: 2.5rem;
+        /*margin-left: 2.5rem!important;*/
+        margin: 0 auto!important;
+        width: 100%;
+    }
+    .milestone ul li.li-margin-top h2 {
+        text-align: center;
+    }
+    .milestone-slider li.swiper-slide {
+        border: transparent;
+    }
+    .milestone-slider .mi-block {
+        /*margin-top: -0.7rem;*/
+    }
+    .parallax::before {
+        display: none;
+        top: 20%;
+        right: calc(2.5rem + 30px);
+        left: unset;
+        transform: rotate(90deg);
+    }
+    .team-ui li {
+        width: 100%;
+        /*display: block;*/
+        border-right: hidden;
+        border-bottom: 1px solid #bdbdbd!important;
+        padding-top: 1.5rem;
+    }
+    .team-ui li:last-child {
+        border-bottom: hidden!important;
+    }
+    .alumni-thumb,
+    .news-thumb {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .team-wp .col-md-9 {
+        text-align: center;
+    }
+    .recruiters .nav-tabs li {
+        width: 100%;
+    }
+    .swiper-container .swiper-slide img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .heading,
+    .gradient-txt {
+        text-align: center;
+    }
+    .new-wp figure {
+        text-align: center;
+        margin-bottom: 2rem;
+    }
+    .video-wp img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .campus-wp img {
+        margin-left: auto;
+        margin-right: auto;
+    }
+    .footer {
+        background-position: inherit!important;
+        text-align: center;
+        background-size: cover!important;
+    }
+    .footer p {
+        padding-top: 15px;
+    }
+    .navbar.custom-nav.affix {
+        padding: 0 2.5%;
+        /*position: relative;*/
+    }
+    .navbar-default .navbar-toggle {
+        border-color: #fff;
+        transform: translateY(50%);
+    }
+    .navbar-default .navbar-toggle:focus,
+    .navbar-default .navbar-toggle:hover {
+        background-color: transparent;
+    }
+    .navbar-default .navbar-toggle .icon-bar {
+        background-color: #fff;
+    }
+    .headbg,
+    .alumi {
+        background-size: auto;
+    }
+    .section3 .panel-default>.panel-heading a {
+        width: 90%;
+        /*position: relative;*/
+    }
+    .section3 .panel-default>.panel-heading h4.panel-title {
+        position: relative;
+        font-size: 21px!important;
+    }
+    .section3 .panel-default>.panel-heading a:after {
+        position: absolute;
+        top: 50%;
+        transform: translateY(-50%);
+        right: 7%;
+    }
+    .navbar-nav>li{
+        width: fit-content;
+    }
+    .research-content h3{
+        font-size: 18px!important;
+    }
+    
+
+
+}
+@media (orientation: landscape) and (min-width: 551px) and (max-width: 767px) {
+
+	.navbar.custom-nav #navbar {
+        position: absolute;
+        right: 0rem;
+        margin-top: 0rem;
+        padding: 0 2rem;
+        background-color: #921a1c;
+        width: 100%;
+        max-height: 250px;
+        overflow-y: auto;
+    }
+    .navbar-nav>.active>a, .navbar-default .navbar-nav>.active>a:focus, .navbar-default .navbar-nav>.active>a:hover,
+    .custom-nav ul li a:after {
+        background: -webkit-linear-gradient(#5a5a5a, #000000)!important;
+    }
+    .campus-thumb{
+        margin-bottom: 2.5rem;
+    }
+    .xs-pl-0{
+        padding-left: 0;
+    }
+    .tslas-extend-date-sec{
+        display: none;
+    }
+    .xs-tslas-extend-date{
+        display: block;
+    }
+
+
+}
+@media (orientation: landscape) and (min-width: 768px) and (max-width: 991px){
+
+	.navbar.custom-nav #navbar {
+        transform: translateY(25%);
+    }
+    .navbar.custom-nav #navbar .navbar-nav>li>a{
+        padding: 6px 7px;
+        font-size: 11px;
+    }
+    .navbar-nav>li{
+        margin-left: 3px;
+    }
+    .navbar-brand{
+        padding: 6px 6px;
+    }
+
+}
+@media (orientation: landscape) and (min-width: 551px) and (max-width: 991px) {
+    .about-wp {
+        /*margin-top: 61%;*/
+        margin-top: 57rem;
+    }
+    .navbar-brand>img {
+        max-width: 50px;
+    }
+    .panel-body ul {
+        text-align: center;
+    }
+    .panel-body ul li {
+        /*border: hidden;*/
+        /*width: 100%;*/
+        /*display: block;*/
+        /*list-style: none;*/
+        /*border-bottom: 1px #ccc solid;*/
+    }
+    .panel-body ul li:last-child {
+        /*border: hidden;*/
+    }
+    .section3:before {
+        background-position: center;
+        background-size: contain;
+        /* background-size: 50%; */
+        top: 47rem;
+        width: 10rem;
+        left: 3%;
+        height: 30rem;
+    }
+    
+    .xs-mt-25rem {
+        margin-top: 2.5rem;
+    }
+    .xs-mb-25rem {
+        margin-bottom: 2.5rem;
+    }
+    
+    
+}
+
+@media (orientation: portrait) and (min-width: 551px) and (max-width: 991px) {
+    .about-wp {
+        /*margin-top: 61%;*/
+        margin-top: 36rem;
+    }
+    .panel-body ul {
+        /*text-align: center;*/
+    }
+    .panel-body ul li {
+        border: hidden!important;
+        width: 100%;
+        display: block;
+        list-style: none;
+        border-bottom: 1px #ccc solid!important;
+    }
+    .panel-body ul li:last-child {
+        border: hidden!important;
+    }
+    .section3:before {
+        background-position: center;
+        background-size: contain;
+        /* background-size: 50%; */
+        top: 38rem;
+        width: 5rem;
+        left: 3%;
+        height: 20rem;
+    }
+    .navbar-brand>img {
+        max-width: 70px;
+    }
+    .navbar.custom-nav #navbar {
+        transform: translateY(50%);
+    }
+    .navbar-nav>li{
+        margin-left: 3px;
+    }
+    .navbar.custom-nav #navbar .custom-nav.navbar-nav>li>a {
+        padding: 8px;
+        font-size: 12px;
+    }
+    .xs-mt-25rem {
+        margin-top: 2.5rem;
+    }
+}
+
+@media (min-width: 992px) and (max-width: 1250px) {
+    .about-wp {
+        margin-top: 40%;
+    }
+    #biotechnology .about-wp {
+        margin-top: 50%!important;
+    }
+    .about-wp .text-wp {
+        width: 75%;
+    }
+    .section3:before {
+        left: 6%;
+        width: 80px;
+    }
+    .navbar-brand>img{
+        max-width: 65px;
+    }
+    .navbar.custom-nav #navbar .navbar-nav>li>a{
+        font-size: 11px;
+        padding: 7px 7px;
+    }
+
+    #chemicalengineering .about-wp{
+        margin-top: 45%!important;
+    }
+
+    #chemicalengineering .fusion-wp{
+        margin-top: 10%;
+    }
+    #chemicalengineering .yellow-band-border, #chemicalengineering .yellow-band{
+        font-size: 12px;
+    }
+}
+
+@media (min-width: 992px) {
+    .md-pr-0 {
+        padding-right: 0;
+    }
+    .md-bl-1{
+        border-left: 1px solid #d8d8d8;
+    }
+    .about-wp {
+        margin-top: 33%;
+    }
+    .slas .about-wp {
+        margin-top: 30%;
+    }
+
+    #computerengineering .about-wp{
+        margin-top: 37%;
+    }
+
+    #schoolofliberalsciences .about-wp .text-wp {width: 100%;}
+
+    
+    .research-content h3 {
+        font-size: 20px;
+    }
+    .col-md-12.research-content ul li {
+        /*width: 45%;*/
+        /*margin-right: 5%;*/
+        /* position: relative; */
+        /*float: left;*/
+    }
+    .navbar.custom-nav #navbar {
+        transform: translateY(100%);
+    }
+    .custom-nav ul li a {
+        padding-top: 7px;
+        padding-bottom: 7px;
+    }
+    
+    .mb18 {
+        margin-bottom: 18px;
+    }
+    .faculty-arrow {
+        position: relative;
+    }
+    .faculty-arrow:before {
+        background: url('../images/arrow-right.png');
+        content: "";
+        /*left: 21.7%;*/
+        position: absolute;
+        right: 0px;
+        width: 22px;
+        height: 43px;
+        z-index: 1;
+        top: 50%;
+        transform: translateY(-50%);
+    }
+    .alumni-story p {
+        height: 7rem;
+        overflow: hidden;
+    }
+    .msg-head-sec .figure-ui img{
+      max-width: 30rem;
+    }
+    #mechanicalengineering .msg-head-sec .figure-ui img{
+        max-width: 16rem;
+    }
+    .figure-ui{
+      display: inline-block;
+      float: right;
+      margin-left: 15px;
+    }
+    .news-internal{
+        min-height: 35rem;
+    }
+    .faculty-design p:nth-child(2){
+      overflow: hidden;
+      height: 2.2rem;
+    }
+
+    .faculty-acad p:nth-child(2){
+      overflow: hidden;
+      height: 4.4rem;
+    }
+
+    #schoolofliberalsciences .faculty-elem .faculty-design p:nth-child(2),
+    #schoolofliberalsciences .faculty-elem .faculty-acad p:nth-child(2){
+        height: auto;
+    }
+}
+
+@media (min-width: 1440px) {
+    .fusion-wp {
+        margin-top: 8%;
+    }
+    .parallax::before {
+        left: 27.7%;
+    }
+    .alumi{
+        min-height: 540px;
+    }
+}
+
+@media (min-width: 1900px){
+    .depart-intro{
+        height: 20rem;
+    }
+}
+
+/* Masonry on tablets */
+@media only screen and (min-width: 768px) and (max-width: 1023px) {
+  .masonry {
+    column-count: 2;
+  }
+}
+
+/* Masonry on big screens */
+@media only screen and (min-width: 1024px) {
+  .masonry {
+    column-count: 4;
+  }
+
+}
+/*Piyush responsive css ends*/

@@ -1,448 +1,248 @@
-import pyaudio
-import numpy as np
+"""KAIRA voice loop: mic -> Gemini (hears + answers in one call) -> Gemini TTS -> speaker.
+
+The UI reads `state` via get_state() and calls enable_conversation_mode / start_recording /
+stop_recording. Who is in front of the camera arrives from camera.py on ZMQ :5558.
+"""
+import base64
+import io
+import json
+import logging
+import os
 import threading
 import time
-import logging
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+
+import numpy as np
+import pyaudio
 import zmq
-import json
-import queue
-from stt_processor import STTProcessor
+from dotenv import load_dotenv
 
-logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
-logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s core: %(message)s")
+log = logging.getLogger("core")
 
-AI_PROMPT_PUSH_URL = "tcp://127.0.0.1:5557"
-AI_TRANSCRIPTION_SUB_URL = "tcp://127.0.0.1:5556"
+load_dotenv(Path(__file__).parent / ".env")
+API_KEY = os.environ.get("GEMINI_API_KEY", "")
+CHAT_MODEL = os.environ.get("KAIRA_CHAT_MODEL", "gemini-2.5-flash")
+TTS_MODEL = os.environ.get("KAIRA_TTS_MODEL", "gemini-2.5-flash-preview-tts")
+VOICE = os.environ.get("KAIRA_VOICE", "Kore")
+API = "https://generativelanguage.googleapis.com/v1beta/models"
+
+MIC_RATE, TTS_RATE, CHUNK = 16000, 24000, 1024
+SILENCE_END = 0.8      # seconds of quiet that end an utterance
+MAX_UTTERANCE = 12.0   # seconds
+WAIT_FOR_SPEECH = 10.0 # seconds of nobody talking before conversation mode ends
+MAX_HISTORY = 6        # turns remembered per person
+GREET_COOLDOWN = 300   # seconds before the same person is greeted again
+
+KNOWLEDGE = "\n\n".join(p.read_text() for p in sorted((Path(__file__).parent / "knowledge").glob("*.md")))
+SYSTEM = f"""You are KAIRA, a warm, friendly robot assistant built by students at Thapar Institute \
+of Engineering and Technology. You are speaking out loud to a visitor.
+- Answer from the KNOWLEDGE below. If it does not cover the question, say so briefly and offer \
+what you can talk about. Never invent facts about people.
+- Keep answers to one to three short spoken sentences. No lists, markdown or emoji.
+- If you are told who the visitor is, greet and address them by name.
+
+KNOWLEDGE:
+{KNOWLEDGE}"""
+
+REPLY_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "heard": {"type": "STRING", "description": "Exact transcript of the speech in the audio clip only; empty if the clip has no clear speech."},
+        "answer": {"type": "STRING", "description": "KAIRA's spoken reply; empty if no speech."},
+    },
+    "required": ["heard", "answer"],
+}
+
+
+def gemini(model, body, timeout=60):
+    req = urllib.request.Request(
+        f"{API}/{model}:generateContent", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())["candidates"][0]["content"]["parts"][0]
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Gemini {model} HTTP {e.code}: {e.read()[:300]!r}") from None
+
+
+def to_wav(pcm: bytes, rate: int) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate); w.writeframes(pcm)
+    return buf.getvalue()
+
+
+def level(chunk: bytes) -> float:
+    return float(np.sqrt(np.mean(np.frombuffer(chunk, np.int16).astype(np.float32) ** 2)))
+
 
 class KAIRACore:
     def __init__(self):
+        if not API_KEY:
+            raise SystemExit("GEMINI_API_KEY missing: put it in .env")
         self.state = {
-            'display_text': "",
-            'kaira_response_text': "",
-            'normalized_amplitude': 0.0,
-            'is_final_sentence': False,
-            'is_kaira_speaking': False,
-            'last_sentence_time': 0,
-            'listening_state': 'WAITING',
-            'in_conversation_mode': False,
+            'display_text': "", 'kaira_response_text': "", 'normalized_amplitude': 0.0,
+            'is_final_sentence': False, 'is_kaira_speaking': False, 'last_sentence_time': 0,
+            'listening_state': 'WAITING', 'in_conversation_mode': False,
         }
-        self.state_lock = threading.RLock()
-        self.cached_state = self.state.copy()
-        self.last_cache_time = 0
-        self.ai_response_timeout = 3.0
-        self.ai_response_start_time = 0
+        self.audio = pyaudio.PyAudio()
+        self.identity = "Unknown"
+        self.history = {}          # identity -> list of Gemini "contents" turns
+        self.active = False        # conversation loop running
+        self.running = False
+        self.noise_floor = 300.0
+        self.last_greeted = {}     # identity -> time
 
-        self.conversation_mode_timeout = 10.0
-        self.last_activity_time = 0
-        self.conversation_mode_timer = None
+    # ---- API used by the UI -------------------------------------------------
+    def get_state(self):
+        return self.state.copy()
 
-        self.chunk = 2048
-        self.sample_rate = 16000
-        self.channels = 1
-        self.is_listening = False
-        self.is_recording = False
-        self.p_audio = pyaudio.PyAudio()
-        self.input_stream = None
-
-        self.recording_timeout = 12.0
-        self.recording_timer = None
-
-        self.stt_processor = STTProcessor(
-            on_full_sentence_text=self._on_stt_full_sentence
-        )
-        
-        self.zmq_context = zmq.Context()
-        self.prompt_pusher = self.zmq_context.socket(zmq.PUSH)
-        self.prompt_pusher.connect(AI_PROMPT_PUSH_URL)
-        self.transcription_sub = self.zmq_context.socket(zmq.SUB)
-        self.transcription_sub.connect(AI_TRANSCRIPTION_SUB_URL)
-        self.transcription_sub.subscribe(b"ai_transcription")
-        self.transcription_sub.subscribe(b"ai_audio")
-        
-        self.transcription_thread = threading.Thread(
-            target=self._transcription_subscriber_worker, 
-            daemon=True
-        )
-        
-        self.audio_playback_queue = queue.Queue()
-        self.playback_stream = None
-        self.audio_playback_thread = threading.Thread(
-            target=self._audio_playback_worker,
-            daemon=True
-        )
-
-        self.stt_results_queue = queue.Queue()
-        self.stt_processing_thread = threading.Thread(
-            target=self._process_stt_results,
-            daemon=True
-        )
-        
-        print("KAIRA Core initialized.")
-
-    def _audio_playback_worker(self):
-        logger.info("Audio playback worker started.")
-        self.playback_stream = self.p_audio.open(
-            format=pyaudio.paInt16, 
-            channels=1, 
-            rate=24000, 
-            output=True
-        )
-        while self.is_listening:
-            try:
-                chunk = self.audio_playback_queue.get(timeout=1.0)
-                if chunk is None:
-                    break
-                if self.playback_stream:
-                    level = np.abs(np.frombuffer(chunk, dtype=np.int16)).mean() / 8000.0
-                    self.state['normalized_amplitude'] = min(1.0, level)
-                    self.playback_stream.write(chunk)
-                    self.state['normalized_amplitude'] = 0.0
-            except queue.Empty:
-                continue
-            except Exception as e:
-                if self.is_listening:
-                    logger.error(f"Audio playback error: {e}")
-        
-        logger.info("Audio playback worker stopping...")
-        if self.playback_stream:
-            self.playback_stream.stop_stream()
-            self.playback_stream.close()
-        logger.info("Audio playback worker stopped.")
-
-    def _transcription_subscriber_worker(self):
-        logger.info(f"Listening for AI transcriptions on {AI_TRANSCRIPTION_SUB_URL}")
-        while self.is_listening:
-            try:
-                topic, payload = self.transcription_sub.recv_multipart()
-                if topic == b"ai_audio":
-                    self.audio_playback_queue.put(payload)
-                    continue
-                data = json.loads(payload.decode())
-
-                with self.state_lock:
-                    if data['type'] == 'chunk':
-                        text_chunk = data['text']
-                        if not self.state['is_kaira_speaking']:
-                            self.state['is_kaira_speaking'] = True
-                            self.state['display_text'] = ""
-                            self.state['is_final_sentence'] = False
-                            self.state['listening_state'] = 'SPEAKING'
-                        self.state['kaira_response_text'] += text_chunk
-                    elif data['type'] == 'final':
-                        self.state['is_kaira_speaking'] = False
-                        self.state['listening_state'] = 'WAITING'
-                        self.state['last_sentence_time'] = time.time()
-
-                        logger.info("AI response finished")
-
-                        if self.state['in_conversation_mode']:
-                            logger.info("Conversation mode active: Auto-start recording in 2 seconds...")
-                            threading.Timer(2.0, self._auto_start_recording).start()
-                        else:
-                            logger.info("Not in conversation mode")
-
-            except zmq.ZMQError as e:
-                if not self.is_listening:
-                    break
-                logger.error(f"ZMQ Error in transcription worker: {e}")
-            except Exception as e:
-                logger.error(f"Error in transcription worker: {e}")
-
-        logger.info("Transcription subscriber worker stopped.")
-
-    def start_audio_input_stream(self):
-        if not self.p_audio:
-            logger.error("PyAudio not initialized.")
+    def enable_conversation_mode(self, greeting=None):
+        if self.active:
             return
-        
-        try:
-            self.input_stream = self.p_audio.open(
-                format=pyaudio.paInt16,
-                channels=self.channels,
-                rate=self.sample_rate,
-                input=True,
-                frames_per_buffer=self.chunk,
-                stream_callback=self.audio_input_callback
-            )
-            self.input_stream.start_stream()
-            logger.info(f"Audio input stream started (Rate: {self.sample_rate}Hz)")
-        except Exception as e:
-            logger.error(f"Error starting audio input stream: {e}")
-
-    def audio_input_callback(self, in_data, frame_count, time_info, status):
-        try:
-            if self.is_recording and self.stt_processor:
-                audio_array = np.frombuffer(in_data, dtype=np.int16)
-                self.stt_processor.feed_audio(audio_array.tobytes())
-
-        except Exception as e:
-            logger.error(f"Audio input callback error: {e}")
-
-        return (in_data, pyaudio.paContinue)
-
-    def _enter_conversation_mode(self):
-        with self.state_lock:
-            self.state['in_conversation_mode'] = True
-            self.last_activity_time = time.time()
-        logger.info("Entered conversation mode - auto-listen enabled")
-        self._start_inactivity_timer() 
-
-    def _exit_conversation_mode(self):
-        with self.state_lock:
-            self.state['in_conversation_mode'] = False
-            self.state['listening_state'] = 'WAITING'
-            self.state['display_text'] = ""
-        logger.info("Exited conversation mode")
-        self._cancel_inactivity_timer()
-
-    def _start_inactivity_timer(self):
-        self._cancel_inactivity_timer()
-        self.conversation_mode_timer = threading.Timer(
-            self.conversation_mode_timeout,
-            self._on_conversation_timeout
-        )
-        self.conversation_mode_timer.daemon = True
-        self.conversation_mode_timer.start()
-        logger.debug(f"Inactivity timer started ({self.conversation_mode_timeout}s)")
-
-    def _cancel_inactivity_timer(self):
-        if self.conversation_mode_timer:
-            self.conversation_mode_timer.cancel()
-            self.conversation_mode_timer = None
-            logger.info("Inactivity timer cancelled.")
-
-    def _reset_inactivity_timer(self):
-        with self.state_lock:
-            in_conversation_mode = self.state['in_conversation_mode']
-            if in_conversation_mode:
-                self.last_activity_time = time.time()
-
-        if in_conversation_mode:
-            self._start_inactivity_timer()
-            logger.info("Activity detected - resetting inactivity timer")
-
-    def _on_conversation_timeout(self):
-        logger.info(f"Conversation timeout - {self.conversation_mode_timeout} seconds of inactivity")
-        
-        try:
-            if self.stt_processor and self.stt_processor.recorder and self.is_recording:
-                logger.info("Feeding silence to STT to finalize any buffered audio...")
-                silence = b'\x00\x00' * 16000
-                chunk_size = 2048 * 2
-                for i in range(0, len(silence), chunk_size):
-                    chunk = silence[i:i+chunk_size]
-                    self.stt_processor.feed_audio(chunk)
-        except Exception as e:
-            logger.error(f"Error feeding silence to STT on conversation timeout: {e}")
-        
-        self._exit_conversation_mode()
-        self.stop_recording()
-
-    def _on_recording_timeout(self):
-        logger.info(f"Recording timeout - {self.recording_timeout} seconds reached, forcing finalization...")
-
-        try:
-            if self.stt_processor and self.stt_processor.recorder:
-                silence = b'\x00\x00' * 16000
-
-                chunk_size = 2048 * 2
-                for i in range(0, len(silence), chunk_size):
-                    chunk = silence[i:i+chunk_size]
-                    self.stt_processor.feed_audio(chunk)
-
-                logger.info("Fed silence to STT to trigger finalization")
-        except Exception as e:
-            logger.error(f"Error feeding silence to STT: {e}")
-
-        self.stop_recording()
-
-    def _auto_start_recording(self):
-        with self.state_lock:
-            if not self.state['in_conversation_mode']:
-                logger.info("Auto-start cancelled: Not in conversation mode")
-                return
-            if self.is_recording:
-                logger.info("Auto-start cancelled: Already recording")
-                return
-
-        logger.info("Auto-starting recording in conversation mode...")
-        self.start_recording()
-        self._reset_inactivity_timer()
-
-    def _process_stt_results(self):
-        logger.info("STT results processing thread started.")
-        while self.is_listening:
-            try:
-                text = self.stt_results_queue.get(timeout=1.0)
-
-                logger.info(f"Processing STT result: '{text}'")
-
-                normalized = text.lower().strip()
-                if "stop kaira" in normalized or "stop kira" in normalized:
-                    logger.info("'Stop Kaira' detected - halting and exiting conversation mode")
-                    self.stop_recording()
-                    self._exit_conversation_mode()
-                    with self.state_lock:
-                        self.state['display_text'] = ""
-                        self.state['is_final_sentence'] = True
-                        self.state['listening_state'] = "WAITING"
-                    continue
-
-                lock_acquired = self.state_lock.acquire(timeout=5.0)
-
-                if not lock_acquired:
-                    logger.error("CRITICAL: Could not acquire state_lock after 5 seconds")
-                    continue
-
-                try:
-                    if not self.state['in_conversation_mode']:
-                        logger.info("STT result arrived after timeout, rescuing conversation mode.")
-                        self.state['in_conversation_mode'] = True
-                    
-                    self.state['display_text'] = text
-                    self.state['last_sentence_time'] = time.time()
-                    self.state['is_final_sentence'] = True
-                    self.state['is_kaira_speaking'] = False
-                    self.state['kaira_response_text'] = ""
-                    self.state['listening_state'] = 'THINKING'
-                    self.ai_response_start_time = time.time()
-                    logger.info(f"State updated successfully")
-                finally:
-                    self.state_lock.release()
-
-                logger.info("Full sentence detected - cancelling inactivity timer...")
-                self._cancel_inactivity_timer()
-
-                try:
-                    logger.info(f"Sending prompt to AI: '{text}'")
-                    payload = {"prompt": text, "timestamp": time.time()}
-                    self.prompt_pusher.send_json(payload)
-                except Exception as e:
-                    logger.error(f"Failed to send prompt via ZMQ: {e}")
-                    if self.state_lock.acquire(timeout=1.0):
-                        try:
-                            self.state['is_kaira_speaking'] = False
-                            self.state['kaira_response_text'] = "Error: Could not connect to AI."
-                        finally:
-                            self.state_lock.release()
-
-                self.stop_recording(new_state='THINKING')
-
-            except queue.Empty:
-                continue
-            except Exception as e:
-                logger.error(f"Error processing STT result: {e}")
-                import traceback
-                logger.error(traceback.format_exc())
-
-        logger.info("STT results processing thread stopped.")
-
-    def _on_stt_full_sentence(self, text):
-        logger.info(f"Full sentence received: '{text}'")
-        self.stt_results_queue.put(text)
+        self.active = True
+        self.state['in_conversation_mode'] = True
+        threading.Thread(target=self._conversation, args=(greeting,), daemon=True).start()
 
     def start_recording(self):
-        with self.state_lock:
-            if self.state['is_kaira_speaking']:
-                logger.warning("Recording blocked: KAIRA is still speaking")
-                return
-            if self.is_recording:
-                logger.warning("Recording blocked: Already recording")
-                return
-
-            logger.info("Recording START")
-            self.is_recording = True
-            self.state['listening_state'] = 'LISTENING'
-            self.state['display_text'] = "Listening..."
-            self.state['is_final_sentence'] = False
-            self.state['kaira_response_text'] = ""
-
-        if self.recording_timer:
-            self.recording_timer.cancel()
-        self.recording_timer = threading.Timer(self.recording_timeout, self._on_recording_timeout)
-        self.recording_timer.daemon = True
-        self.recording_timer.start()
-        logger.info(f"Recording timeout set for {self.recording_timeout} seconds")
+        self.enable_conversation_mode()
 
     def stop_recording(self, new_state='WAITING'):
-        if not self.is_recording:
-            return
-
-        logger.info("Recording STOP")
-        self.is_recording = False
-        with self.state_lock:
-            self.state['listening_state'] = new_state
-
-        if self.recording_timer:
-            self.recording_timer.cancel()
-            self.recording_timer = None
-
-    def enable_conversation_mode(self):
-        with self.state_lock:
-            already_in_convo = self.state['in_conversation_mode']
-
-        if not already_in_convo:
-            self._enter_conversation_mode()
-            self.start_recording() 
-            self._reset_inactivity_timer()
-            logger.info("Conversation mode manually enabled, starting recording.")
-        else:
-            logger.info("Already in conversation mode")
-
-    def get_state(self):
-        current_time = time.time()
-
-        if current_time - self.last_cache_time > 0.016:
-            if self.state_lock.acquire(blocking=False):
-                try:
-                    self.cached_state = self.state.copy()
-                    self.last_cache_time = current_time
-                finally:
-                    self.state_lock.release()
-
-        return self.cached_state.copy()
+        self.active = False
 
     def start(self):
-        print("Starting KAIRA Core services...")
-        self.is_listening = True
-        self.stt_processor.start()
-        self.transcription_thread.start()
-        self.audio_playback_thread.start()
-        self.stt_processing_thread.start()
-        self.start_audio_input_stream()
-        print("KAIRA Core is running. Press SPACE to start recording.")
+        self.running = True
+        threading.Thread(target=self._identity_listener, daemon=True).start()
+        log.info("ready (chat=%s, tts=%s)", CHAT_MODEL, TTS_MODEL)
 
     def stop(self):
-        print("\nStopping KAIRA Core services...")
-        self.is_listening = False
+        self.running = self.active = False
+        time.sleep(0.2)
+        self.audio.terminate()
 
-        self._cancel_inactivity_timer()
+    # ---- internals ----------------------------------------------------------
+    def _set(self, **kw):
+        self.state.update(kw)
 
-        if self.recording_timer:
-            self.recording_timer.cancel()
-            self.recording_timer = None
+    def _identity_listener(self):
+        sub = zmq.Context.instance().socket(zmq.SUB)
+        sub.connect("tcp://127.0.0.1:5558")
+        sub.subscribe(b"current_identity")
+        while self.running:
+            if sub.poll(500):
+                name = json.loads(sub.recv_multipart()[1]).get("identity", "Unknown")
+                if name != self.identity:
+                    log.info("identity: %s", name)
+                    self.identity = name
+                    if name != "Unknown" and time.time() - self.last_greeted.get(name, 0) > GREET_COOLDOWN:
+                        self.last_greeted[name] = time.time()
+                        self.enable_conversation_mode(greeting=f"Hi {name}, how are you?")
 
-        if self.stt_processor:
-            self.stt_processor.stop()
+    def _conversation(self, greeting=None):
+        try:
+            if greeting:
+                self._say(greeting)
+                self.history[self.identity] = self.history.get(self.identity, []) + [
+                    {"role": "model", "parts": [{"text": greeting}]}]
+            while self.active and self.running:
+                pcm = self._record()
+                if pcm is None:
+                    break
+                self._respond(pcm)
+        except Exception:
+            log.exception("conversation failed")
+            self._set(kaira_response_text="Sorry, something went wrong. Please try again.",
+                      last_sentence_time=time.time())
+        self.active = False
+        self._set(listening_state='WAITING', in_conversation_mode=False, normalized_amplitude=0.0)
 
-        self.audio_playback_queue.put(None)
-        self.audio_playback_thread.join(timeout=1.0)
+    def _record(self):
+        """Return one utterance as 16kHz PCM, or None if nobody spoke / stopped."""
+        self._set(listening_state='LISTENING', display_text="Listening...", is_final_sentence=False,
+                  kaira_response_text="")
+        stream = self.audio.open(format=pyaudio.paInt16, channels=1, rate=MIC_RATE, input=True,
+                                 frames_per_buffer=CHUNK)
+        chunk_s = CHUNK / MIC_RATE
+        frames, spoken, quiet, waited = [], 0.0, 0.0, 0.0
+        try:
+            while self.active:
+                data = stream.read(CHUNK, exception_on_overflow=False)
+                rms = level(data)
+                threshold = max(500.0, self.noise_floor * 3)
+                self._set(normalized_amplitude=min(1.0, rms / 4000))
+                if not frames:
+                    if rms < threshold:
+                        # ponytail: simple energy VAD with a self-tuning noise floor
+                        self.noise_floor = 0.95 * self.noise_floor + 0.05 * rms
+                        waited += chunk_s
+                        if waited > WAIT_FOR_SPEECH:
+                            return None
+                        continue
+                frames.append(data)
+                spoken += chunk_s
+                quiet = quiet + chunk_s if rms < threshold else 0.0
+                if quiet > SILENCE_END or spoken > MAX_UTTERANCE:
+                    return b"".join(frames)
+            return None
+        finally:
+            stream.close()
+            self._set(normalized_amplitude=0.0)
 
-        if self.stt_processing_thread:
-            self.stt_processing_thread.join(timeout=1.0)
+    def _respond(self, pcm: bytes):
+        self._set(listening_state='THINKING', display_text="...", is_final_sentence=True,
+                  last_sentence_time=time.time())
+        who = self.identity
+        hint = f"The visitor in front of you is {who}." if who != "Unknown" else "You do not know who the visitor is."
+        turns = self.history.get(who, [])
+        # Only the audio goes in the user turn: text there was being "transcribed" when the clip was silent.
+        user_turn = {"role": "user", "parts": [
+            {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(to_wav(pcm, MIC_RATE)).decode()}},
+        ]}
+        t0 = time.time()
+        part = gemini(CHAT_MODEL, {
+            "systemInstruction": {"parts": [{"text": f"{SYSTEM}\n\n{hint}"}]},
+            "contents": turns + [user_turn],
+            "generationConfig": {"responseMimeType": "application/json", "responseSchema": REPLY_SCHEMA,
+                                 "thinkingConfig": {"thinkingBudget": 0}},
+        })
+        reply = json.loads(part["text"])
+        heard, answer = reply["heard"].strip(), reply["answer"].strip()
+        log.info("%.1fs heard=%r answer=%r (visitor=%s)", time.time() - t0, heard, answer, who)
+        if not heard:
+            self._set(display_text="", is_final_sentence=False)
+            return
+        if "stop kaira" in heard.lower():
+            self.active = False
+            self._set(display_text="")
+            return
+        self._set(display_text=heard, last_sentence_time=time.time())
+        self.history[who] = (turns + [{"role": "user", "parts": [{"text": heard}]},
+                                      {"role": "model", "parts": [{"text": answer}]}])[-MAX_HISTORY * 2:]
 
-        if self.transcription_thread:
-            self.transcription_thread.join(timeout=1.0)
+        self._say(answer)
 
-        self.prompt_pusher.close()
-        self.transcription_sub.close()
-        self.zmq_context.term()
+    def _say(self, text: str):
+        audio = gemini(TTS_MODEL, {
+            "contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
+                "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": VOICE}}}},
+        })
+        self._speak(text, base64.b64decode(audio["inlineData"]["data"]))
 
-        if self.input_stream:
-            self.input_stream.stop_stream()
-            self.input_stream.close()
-
-        if self.p_audio:
-            self.p_audio.terminate()
-
-        print("KAIRA Core stopped.")
+    def _speak(self, text: str, pcm: bytes):
+        self._set(listening_state='SPEAKING', is_kaira_speaking=True, kaira_response_text=text,
+                  display_text="", is_final_sentence=False)
+        out = self.audio.open(format=pyaudio.paInt16, channels=1, rate=TTS_RATE, output=True)
+        try:
+            step = TTS_RATE // 10 * 2  # 100ms of 16-bit audio, so the mouth tracks the voice
+            for i in range(0, len(pcm), step):
+                chunk = pcm[i:i + step]
+                self._set(normalized_amplitude=min(1.0, level(chunk) / 6000))
+                out.write(chunk)
+        finally:
+            out.close()
+            self._set(is_kaira_speaking=False, normalized_amplitude=0.0, last_sentence_time=time.time())

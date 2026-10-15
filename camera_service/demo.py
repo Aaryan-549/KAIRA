@@ -4,7 +4,7 @@ import numpy as np
 import pygame
 from pygame import gfxdraw
 from PIL import Image, ImageOps, ImageDraw, ImageFont
-import pandas as pd
+import openpyxl
 import qrcode
 import threading
 import time
@@ -364,19 +364,16 @@ def pygame_signature_rect():
 # ---------- URL Fetch and QR Code ----------
 def get_url_from_excel(counter, excel_path=EXCEL_URL_SHEET, sheet_name="Sheet1"):
     try:
-        df = pd.read_excel(excel_path, sheet_name=sheet_name)
+        ws = openpyxl.load_workbook(excel_path, read_only=True)[sheet_name]
     except FileNotFoundError:
         print(f"Excel file not found: {excel_path}")
         return None
-    if counter <= len(df):
-        url = df.iloc[counter-2,1]
-        if isinstance(url,str) and url.startswith("http"):
-            print(f"Fetched URL for photo {counter}: {url}")
-            return url
+    url = ws.cell(row=counter, column=2).value if counter >= 1 else None
+    if isinstance(url, str) and url.startswith("http"):
+        print(f"Fetched URL for photo {counter}: {url}")
+        return url
     print(f"No valid URL found for photo {counter}.")
     return None
-
-
 
 def generate_qr_code(url, counter, output_folder="qr_codes"):
     os.makedirs(output_folder, exist_ok=True)

@@ -5,125 +5,12 @@ import time
 import math
 import cv2
 import os
+import subprocess
 import sys
+import webbrowser
 
-# Qt WebEngine for embedded browser
-try:
-    from PyQt6.QtWidgets import QApplication
-    from PyQt6.QtWebEngineWidgets import QWebEngineView
-    from PyQt6.QtWebEngineCore import QWebEngineSettings
-    from PyQt6.QtCore import QUrl, QTimer, QSize, Qt
-    from PyQt6.QtGui import QImage, QPainter
-    QTWEBENGINE_AVAILABLE = True
-except ImportError:
-    QTWEBENGINE_AVAILABLE = False
-    print("⚠️ PyQt6-WebEngine not installed. Website viewing will not work.")
-
-# Skip heavy imports in demo mode
-if os.environ.get('KAIRA_DEMO_MODE') != '1':
-    from kaira_core import KAIRACore
-else:
-    KAIRACore = None  # Type hint only
-
+from kaira_core import KAIRACore
 from camera_service import demo as cam_demo
-
-# Qt WebEngine offscreen renderer
-if QTWEBENGINE_AVAILABLE:
-    class QtWebRenderer:
-        """Offscreen Qt WebEngine renderer for embedding in pygame."""
-
-        def __init__(self, width, height):
-            self.width = width
-            self.height = height
-            self.qapp = None
-            self.webview = None
-            self.current_image = None
-            self.is_loaded = False
-
-            # Create QApplication if it doesn't exist
-            if QApplication.instance() is None: # type: ignore
-                self.qapp = QApplication(sys.argv) # type: ignore
-            else:
-                self.qapp = QApplication.instance() # type: ignore
-
-            # Create offscreen webview
-            self.webview = QWebEngineView() # type: ignore
-            self.webview.resize(width, height)
-
-            # Enable features
-            settings = self.webview.settings()
-            settings.setAttribute(QWebEngineSettings.WebAttribute.JavascriptEnabled, True) # type: ignore
-            settings.setAttribute(QWebEngineSettings.WebAttribute.PluginsEnabled, True) # type: ignore
-
-            # Connect load finished signal
-            self.webview.loadFinished.connect(self._on_load_finished)
-
-            print(f"✅ QtWebRenderer initialized ({width}x{height})")
-
-        def _on_load_finished(self, ok):
-            """Called when page finishes loading."""
-            self.is_loaded = ok
-            if ok:
-                print("✅ Webpage loaded successfully")
-            else:
-                print("❌ Webpage failed to load")
-
-        def load_url(self, url):
-            """Load a URL in the webview."""
-            self.webview.setUrl(QUrl(url))
-            self.is_loaded = False
-
-        def render_to_image(self):
-            """Render current webpage to QImage."""
-            if not self.webview:
-                return None
-
-            # Create image
-            image = QImage(self.width, self.height, QImage.Format.Format_RGBA8888)
-            image.fill(Qt.GlobalColor.black)
-
-            # Render webview to image
-            painter = QPainter(image)
-            self.webview.render(painter)
-            painter.end()
-
-            return image
-
-        def get_pygame_surface(self):
-            """Get current render as pygame surface."""
-            # Process Qt events
-            if self.qapp:
-                self.qapp.processEvents()
-
-            # Render to image
-            qimage = self.render_to_image()
-            if not qimage:
-                return None
-
-            # Convert QImage to bytes
-            ptr = qimage.bits()
-            ptr.setsize(qimage.sizeInBytes())
-            arr = np.frombuffer(ptr, dtype=np.uint8).reshape((self.height, self.width, 4))
-
-            # Convert RGBA to pygame surface
-            surface = pygame.image.frombuffer(arr.tobytes(), (self.width, self.height), "RGBA")
-            return surface
-
-        def send_mouse_click(self, x, y, button=1):
-            """Send mouse click event to webview."""
-            # Qt will handle this through the widget
-            pass
-
-        def send_mouse_move(self, x, y):
-            """Send mouse move event to webview."""
-            pass
-
-        def cleanup(self):
-            """Clean up resources."""
-            if self.webview:
-                self.webview.close()
-                self.webview = None
-            print("✅ QtWebRenderer cleaned up")
 
 class KAIRAUI:
     def __init__(self, core):
@@ -213,18 +100,8 @@ class KAIRAUI:
         self.team_scrollbar_dragging = False
         self.team_scrollbar_drag_start_y = 0
 
-        # --- Website Viewer State ---
-        self.viewing_website = False
-        self.website_url = ""
-        self.website_opened = False
-        self.web_renderer = None
-
         # Overlay message when launching external services (e.g., photo booth)
         self.overlay_message = None
-
-        # Tracking service state
-        self.tracking_process = None  # Track the tracking service process
-        self.jetson_socket = None     # Persistent socket connection to Jetson Nano
 
         print("KAIRA UI initialized.")   
 
@@ -543,48 +420,6 @@ class KAIRAUI:
         self.camera_launch_btn = pygame.Rect(center_x - camera_radius, center_y - camera_radius, 
                                              camera_radius * 2, camera_radius * 2)
         
-        # Yes Command Button (Tracking Service)
-        tracking_btn_width = 250
-        tracking_btn_height = 60
-        tracking_btn_x = self.screen_width // 2 - tracking_btn_width // 2
-        tracking_btn_y = self.screen_height - 120
-
-        # Check if tracking is running
-        tracking_active = getattr(self, 'tracking_process', None) is not None and \
-                         self.tracking_process.poll() is None if hasattr(self.tracking_process, 'poll') else False
-
-        # Adjust mouse position for scroll
-        mouse_pos = pygame.mouse.get_pos()
-        adjusted_mouse_y = mouse_pos[1] + self.scroll_y - self.screen_height
-        tracking_hover = (tracking_btn_x <= mouse_pos[0] <= tracking_btn_x + tracking_btn_width and
-                         tracking_btn_y <= adjusted_mouse_y <= tracking_btn_y + tracking_btn_height)
-
-        # Button color based on state
-        if tracking_active:
-            btn_color = (255, 100, 100) if tracking_hover else (200, 50, 50)  # Red when active
-            btn_text = "STOP TRACKING"
-        else:
-            btn_color = (100, 255, 100) if tracking_hover else (50, 200, 50)  # Green when inactive
-            btn_text = "YES COMMAND"
-
-        # Draw button
-        self.tracking_btn_rect = pygame.Rect(tracking_btn_x, tracking_btn_y, tracking_btn_width, tracking_btn_height)
-        pygame.draw.rect(surface, btn_color, self.tracking_btn_rect, border_radius=10)
-        pygame.draw.rect(surface, (255, 255, 255), self.tracking_btn_rect, 3, border_radius=10)
-
-        # Button text
-        btn_font = pygame.font.SysFont("Arial", 24, bold=True)
-        btn_text_surf = btn_font.render(btn_text, True, (255, 255, 255))
-        btn_text_rect = btn_text_surf.get_rect(center=self.tracking_btn_rect.center)
-        surface.blit(btn_text_surf, btn_text_rect)
-
-        # Button description
-        desc_font = pygame.font.SysFont("Arial", 14, italic=True)
-        desc_text = "Start person tracking mode" if not tracking_active else "Tracking active - click to stop"
-        desc_surf = desc_font.render(desc_text, True, (150, 150, 150))
-        desc_rect = desc_surf.get_rect(center=(tracking_btn_x + tracking_btn_width // 2, tracking_btn_y - 15))
-        surface.blit(desc_surf, desc_rect)
-
         # Footer
         footer_y = self.screen_height - 40
         footer_font = pygame.font.SysFont("Arial", 16, italic=True)
@@ -709,93 +544,6 @@ class KAIRAUI:
         # Draw thumb
         pygame.draw.rect(self.screen, (150, 150, 150), (scrollbar_x, thumb_y, scrollbar_width, thumb_height), border_radius=5)
 
-    def init_web_renderer(self, url):
-        """Initialize Qt web renderer for the given URL."""
-        if not QTWEBENGINE_AVAILABLE:
-            print("❌ Qt WebEngine not available, cannot open browser")
-            return False
-
-        try:
-            # Create renderer if it doesn't exist
-            if not self.web_renderer:
-                self.web_renderer = QtWebRenderer(self.screen_width, self.screen_height)
-
-            # Load URL
-            self.web_renderer.load_url(url)
-            print(f"✅ Loading {url} in embedded browser")
-            return True
-
-        except Exception as e:
-            print(f"❌ Failed to initialize web renderer: {e}")
-            import traceback
-            traceback.print_exc()
-            return False
-
-    def draw_website_view(self):
-        """Draw the embedded website viewer."""
-        # Black background
-        self.screen.fill((0, 0, 0))
-
-        if not QTWEBENGINE_AVAILABLE or not self.web_renderer:
-            # Fallback: show error message
-            center_y = self.screen_height // 2
-            error_font = pygame.font.SysFont("Arial", 32)
-            error_text = error_font.render("Browser not available", True, (255, 100, 100))
-            error_rect = error_text.get_rect(center=(self.screen_width // 2, center_y))
-            self.screen.blit(error_text, error_rect)
-        else:
-            # Render webpage to pygame surface
-            web_surface = self.web_renderer.get_pygame_surface()
-            if web_surface:
-                self.screen.blit(web_surface, (0, 0))
-            else:
-                # Loading message
-                center_y = self.screen_height // 2
-                loading_font = pygame.font.SysFont("Arial", 36)
-                loading_text = loading_font.render("Loading website...", True, (200, 200, 200))
-                loading_rect = loading_text.get_rect(center=(self.screen_width // 2, center_y))
-                self.screen.blit(loading_text, loading_rect)
-
-        # Draw back button overlay (top-left corner)
-        back_button_x = 20
-        back_button_y = 20
-        back_button_width = 120
-        back_button_height = 50
-
-        # Store button rect for click detection
-        self.website_back_button = pygame.Rect(back_button_x, back_button_y, back_button_width, back_button_height)
-
-        # Check if mouse is hovering
-        mouse_pos = pygame.mouse.get_pos()
-        is_hovering = self.website_back_button.collidepoint(mouse_pos)
-
-        # Draw button background
-        button_color = (0, 150, 255) if is_hovering else (0, 100, 200)
-        pygame.draw.rect(self.screen, button_color, self.website_back_button, border_radius=10)
-        pygame.draw.rect(self.screen, (255, 255, 255), self.website_back_button, 2, border_radius=10)
-
-        # Draw button text
-        button_font = pygame.font.SysFont("Arial", 22, bold=True)
-        button_text = button_font.render("← Back", True, (255, 255, 255))
-        text_x = back_button_x + (back_button_width - button_text.get_width()) // 2
-        text_y = back_button_y + (back_button_height - button_text.get_height()) // 2
-        self.screen.blit(button_text, (text_x, text_y))
-
-        # Also show ESC hint
-        hint_font = pygame.font.SysFont("Arial", 16, italic=True)
-        hint_text = hint_font.render("(or press ESC)", True, (150, 150, 150))
-        self.screen.blit(hint_text, (back_button_x + back_button_width + 15, back_button_y + 17))
-
-    def close_web_renderer(self):
-        """Close the web renderer."""
-        if self.web_renderer:
-            try:
-                self.web_renderer.cleanup()
-                self.web_renderer = None
-                print("✅ Web renderer closed")
-            except Exception as e:
-                print(f"⚠️ Error closing web renderer: {e}")
-
     def get_scrollbar_rect(self):
         """Calculate scrollbar rectangle."""
         # Scrollbar on right edge
@@ -815,224 +563,14 @@ class KAIRAUI:
         return
     
     def launch_camera_service(self):
-        """Launch the camera service photo booth when icon is clicked"""
-        import subprocess
-        import sys
-        import os
-        import socket
-        # If demo is already running, bring its window to front instead of launching a new one
-        try:
-            if getattr(self, 'demo_process', None) is not None and self.demo_process.poll() is None:
-                print("Photo booth already running - bringing window to front")
-                try:
-                    self._bring_demo_to_front(self.demo_process.pid)
-                except Exception as e:
-                    print(f"⚠️  Could not bring demo to front: {e}")
-                # briefly show overlay
-                self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
-                def _clear():
-                    time.sleep(0.5)
-                    self.overlay_message = None
-                threading.Thread(target=_clear, daemon=True).start()
-                return
-        except Exception:
-            pass
-        def _launch_thread():
-            try:
-                self.overlay_message = "Opening SAT-PHOTO-BOOTH..."
+        """Launch the photo booth (camera_service/demo.py) when the camera icon is clicked."""
+        if self.demo_process is not None and self.demo_process.poll() is None:
+            print("Photo booth already running")
+            return
+        self.demo_process = subprocess.Popen([sys.executable, 'demo.py'],
+                                             cwd=os.path.join(os.path.dirname(__file__), 'camera_service'))
+        print("✅ Photo booth launched")
 
-                # Wait for ZMQ port 5555 to be ready
-                for _ in range(40):  # ~20 seconds max
-                    try:
-                        with socket.create_connection(("127.0.0.1", 5555), timeout=0.5):
-                            break
-                    except Exception:
-                        time.sleep(0.5)
-
-                # Launch demo
-                kaira_dir = os.path.dirname(__file__)
-                venv_python = os.path.join(kaira_dir, '.venv', 'Scripts', 'python.exe')
-                python_exec = venv_python if os.path.exists(venv_python) else sys.executable
-                
-                camera_service_dir = os.path.join(kaira_dir, 'camera_service')
-                
-                # Prefer pythonw.exe to avoid creating a visible console window on Windows
-                venv_pythonw = os.path.join(kaira_dir, '.venv', 'Scripts', 'pythonw.exe')
-                if os.path.exists(venv_pythonw):
-                    python_exec = venv_pythonw
-
-                self.demo_process = subprocess.Popen(
-                    [python_exec, 'demo.py'],
-                    cwd=camera_service_dir,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0 # Ensure no console
-                )
-                print("✅ Photo booth launched")
-
-            except Exception as e:
-                print(f"❌ Error launching demo: {e}")
-            finally:
-                # Clear overlay after a short delay
-                time.sleep(0.5)
-                self.overlay_message = None
-
-        t = threading.Thread(target=_launch_thread, daemon=True)
-        t.start()
-
-    def toggle_tracking_service(self):
-        """Toggle the tracking service on/off"""
-        import subprocess
-        import sys
-        import os
-        from tracking_config import send_yes_handshake
-
-        # Check if tracking is already running
-        if getattr(self, 'tracking_process', None) is not None:
-            try:
-                if self.tracking_process.poll() is None:
-                    # Process is running, stop it
-                    print("⏹ Stopping tracking service...")
-                    self.tracking_process.terminate()
-                    self.tracking_process = None
-
-                    # Close Jetson Nano socket connection
-                    if self.jetson_socket:
-                        try:
-                            print("🔌 Closing Jetson Nano connection...")
-                            self.jetson_socket.close()
-                            self.jetson_socket = None
-                            print("✅ Jetson connection closed")
-                        except Exception as socket_err:
-                            print(f"⚠️ Error closing Jetson socket: {socket_err}")
-                            self.jetson_socket = None
-
-                    # Show overlay message
-                    self.overlay_message = "Tracking Service STOPPED"
-                    def _clear():
-                        time.sleep(1.5)
-                        self.overlay_message = None
-                    threading.Thread(target=_clear, daemon=True).start()
-                    return
-            except Exception as e:
-                print(f"⚠️ Error stopping tracking service: {e}")
-                self.tracking_process = None
-                # Also close socket on error
-                if self.jetson_socket:
-                    try:
-                        self.jetson_socket.close()
-                    except:
-                        pass
-                    self.jetson_socket = None
-
-        # Launch tracking service with handshake
-        def _launch_thread():
-            try:
-                # Step 1: Send YES handshake
-                self.overlay_message = "Sending YES Handshake..."
-                print("🤝 Sending YES handshake to Jetson Nano...")
-
-                success, message, self.jetson_socket = send_yes_handshake()
-
-                if not success:
-                    # Handshake failed
-                    print(f"❌ Handshake failed: {message}")
-                    self.overlay_message = f"Handshake Failed: {message}"
-                    time.sleep(3)
-                    self.overlay_message = None
-                    return
-
-                # Handshake succeeded
-                print("✅ Handshake successful!")
-                self.overlay_message = "Handshake Successful!"
-                time.sleep(1)
-
-                # Step 2: Launch tracking service
-                self.overlay_message = "Starting TRACKING SERVICE..."
-
-                kaira_dir = os.path.dirname(__file__)
-                venv_python = os.path.join(kaira_dir, '.venv', 'Scripts', 'python.exe')
-                python_exec = venv_python if os.path.exists(venv_python) else sys.executable
-
-                tracking_script = os.path.join(kaira_dir, 'tracking_service2_fixed.py')
-
-                if not os.path.exists(tracking_script):
-                    print(f"❌ Tracking script not found: {tracking_script}")
-                    self.overlay_message = "Error: Tracking script not found!"
-                    time.sleep(2)
-                    self.overlay_message = None
-                    return
-
-                # Prefer pythonw.exe to avoid creating a visible console window on Windows
-                venv_pythonw = os.path.join(kaira_dir, '.venv', 'Scripts', 'pythonw.exe')
-                if os.path.exists(venv_pythonw):
-                    python_exec = venv_pythonw
-
-                print(f"🚀 Launching tracking service from: {tracking_script}")
-                self.tracking_process = subprocess.Popen(
-                    [python_exec, tracking_script],
-                    cwd=kaira_dir,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
-                )
-                print("✅ Tracking service launched")
-
-                # Update overlay message
-                self.overlay_message = "Tracking Service ACTIVE"
-                time.sleep(1.5)
-                self.overlay_message = None
-
-            except Exception as e:
-                print(f"❌ Error launching tracking service: {e}")
-                self.overlay_message = f"Error: {str(e)}"
-                time.sleep(2)
-                self.overlay_message = None
-
-        t = threading.Thread(target=_launch_thread, daemon=True)
-        t.start()
-
-    def _bring_demo_to_front(self, pid: int) -> bool:
-        """Bring the window of the given process id to the foreground (Windows only)."""
-        try:
-            if os.name != 'nt':
-                print("Bring-to-front only implemented on Windows")
-                return False
-            import ctypes
-            import ctypes.wintypes as wintypes
-
-            user32 = ctypes.windll.user32
-
-            EnumWindows = user32.EnumWindows
-            EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-            hwnds = []
-
-            @EnumWindowsProc
-            def _enum(hwnd, lParam):
-                pid_buf = wintypes.DWORD()
-                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_buf))
-                if pid_buf.value == pid and user32.IsWindowVisible(hwnd):
-                    hwnds.append(hwnd)
-                    return False  # stop enumeration once found
-                return True
-
-            EnumWindows(_enum, 0)
-
-            if not hwnds:
-                print(f"No window found for pid {pid}")
-                return False
-
-            hwnd = hwnds[0]
-            SW_RESTORE = 9
-            user32.ShowWindow(hwnd, SW_RESTORE)
-            user32.SetForegroundWindow(hwnd)
-            print(f"Brought demo window (pid={pid}) to front")
-            return True
-        except Exception as e:
-            print(f"⚠️  Error bringing window to front: {e}")
-            return False
-    
     def handle_mic_button_click(self, event):
         """Handle click events for the microphone button - toggles talk/stop."""
         if event.type == pygame.MOUSEBUTTONDOWN and self.mic_button_rect.collidepoint(event.pos):
@@ -1059,8 +597,6 @@ class KAIRAUI:
         print("  SCROLL UP or UP ARROW → Back to Dashboard")
         print("  Drag SCROLLBAR → Navigate between pages")
         print("  ESC → Exit")
-        print("\n📝 NOTE: Start camera services first with:")
-        print("  python launch_camera_services.py")
         print("=" * 70 + "\n")
         # --- END NEW ---
         
@@ -1072,23 +608,6 @@ class KAIRAUI:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     running = False
-
-                # Handle website view events separately
-                if self.viewing_website:
-                    if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                        # Exit website view
-                        self.close_web_renderer()
-                        self.viewing_website = False
-                        self.website_opened = False
-                        print("🔙 Exiting website view")
-                    elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                        # Check if back button was clicked
-                        if hasattr(self, 'website_back_button') and self.website_back_button.collidepoint(event.pos):
-                            self.close_web_renderer()
-                            self.viewing_website = False
-                            self.website_opened = False
-                            print("🔙 Back button clicked - exiting website view")
-                    continue  # Skip normal event handling
 
                 # Handle team images view events separately
                 if self.viewing_team_images:
@@ -1167,14 +686,7 @@ class KAIRAUI:
                                     print(f"📋 Info button {i} clicked")
                                     # Button 0 is "About Saturnalia"
                                     if i == 0:
-                                        print("🌐 Opening Saturnalia website...")
-                                        self.website_url = "https://saturnalia.in/"
-                                        if not self.website_opened:
-                                            if self.init_web_renderer(self.website_url):
-                                                self.website_opened = True
-                                                self.viewing_website = True
-                                        else:
-                                            self.viewing_website = True
+                                        webbrowser.open("https://saturnalia.in/")
                                     # Button 2 is "About the Team"
                                     elif i == 2:
                                         print("👥 Loading team images...")
@@ -1184,11 +696,6 @@ class KAIRAUI:
                                         self.team_scroll_y = 0
                                     # Add handlers for other buttons here if needed
                                     break
-                        # Check tracking button click
-                        if hasattr(self, 'tracking_btn_rect') and self.tracking_btn_rect.collidepoint(adjusted_pos):
-                            print("🎯 Tracking button clicked - toggling service...")
-                            self.toggle_tracking_service()
-
                 elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
                     self.scrollbar_dragging = False
                 
@@ -1205,12 +712,6 @@ class KAIRAUI:
                             self.start_camera_receiver_thread()
 
             # --- END MODIFIED ---
-
-            # If viewing website, draw that instead of normal UI
-            if self.viewing_website:
-                self.draw_website_view()
-                pygame.display.flip()
-                continue
 
             # If viewing team images, draw that instead of normal UI
             if self.viewing_team_images:
@@ -1255,19 +756,6 @@ class KAIRAUI:
 
     def cleanup(self):
         """Clean up UI resources"""
-        # Close web renderer if open
-        self.close_web_renderer()
-
-        # Close Jetson Nano socket if connected
-        if self.jetson_socket:
-            try:
-                print("🔌 Closing Jetson Nano connection...")
-                self.jetson_socket.close()
-                self.jetson_socket = None
-                print("✅ Jetson connection closed")
-            except Exception as e:
-                print(f"⚠️ Error closing Jetson socket: {e}")
-
         try:
             pygame.quit()
         except:

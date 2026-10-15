@@ -7,7 +7,6 @@ import zmq
 import json
 import queue
 from stt_processor import STTProcessor
-from webrtc_client import WebRTCClient 
 
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
@@ -58,6 +57,7 @@ class KAIRACore:
         self.transcription_sub = self.zmq_context.socket(zmq.SUB)
         self.transcription_sub.connect(AI_TRANSCRIPTION_SUB_URL)
         self.transcription_sub.subscribe(b"ai_transcription")
+        self.transcription_sub.subscribe(b"ai_audio")
         
         self.transcription_thread = threading.Thread(
             target=self._transcription_subscriber_worker, 
@@ -70,7 +70,6 @@ class KAIRACore:
             target=self._audio_playback_worker,
             daemon=True
         )
-        self.webrtc_client = WebRTCClient(self.audio_playback_queue)
 
         self.stt_results_queue = queue.Queue()
         self.stt_processing_thread = threading.Thread(
@@ -94,7 +93,10 @@ class KAIRACore:
                 if chunk is None:
                     break
                 if self.playback_stream:
+                    level = np.abs(np.frombuffer(chunk, dtype=np.int16)).mean() / 8000.0
+                    self.state['normalized_amplitude'] = min(1.0, level)
                     self.playback_stream.write(chunk)
+                    self.state['normalized_amplitude'] = 0.0
             except queue.Empty:
                 continue
             except Exception as e:
@@ -112,6 +114,9 @@ class KAIRACore:
         while self.is_listening:
             try:
                 topic, payload = self.transcription_sub.recv_multipart()
+                if topic == b"ai_audio":
+                    self.audio_playback_queue.put(payload)
+                    continue
                 data = json.loads(payload.decode())
 
                 with self.state_lock:
@@ -404,7 +409,6 @@ class KAIRACore:
         self.transcription_thread.start()
         self.audio_playback_thread.start()
         self.stt_processing_thread.start()
-        self.webrtc_client.start()
         self.start_audio_input_stream()
         print("KAIRA Core is running. Press SPACE to start recording.")
 
@@ -421,7 +425,6 @@ class KAIRACore:
         if self.stt_processor:
             self.stt_processor.stop()
 
-        self.webrtc_client.stop()
         self.audio_playback_queue.put(None)
         self.audio_playback_thread.join(timeout=1.0)
 

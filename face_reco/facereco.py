@@ -40,7 +40,20 @@ def get_face_descriptor(image_paths):
             descriptors.append(descriptor)
     return np.mean(descriptors, axis=0) if descriptors else None
 
+CACHE_PATH = BASE_DIR / "models" / "known_faces.npy"
+
 def preload_known_faces():
+    # Encoding ~60 people takes minutes; reuse the cache unless an image is newer than it.
+    newest = max(p.stat().st_mtime for p in IMAGES_DIR.rglob("*"))
+    if CACHE_PATH.exists() and CACHE_PATH.stat().st_mtime > newest:
+        known_faces = np.load(CACHE_PATH, allow_pickle=True).item()
+        print(f"✅ Total known faces: {len(known_faces)} (cached)")
+        return known_faces
+    known_faces = _encode_known_faces()
+    np.save(CACHE_PATH, known_faces)
+    return known_faces
+
+def _encode_known_faces():
     print("Loading known faces...")
     people = load_people_images(IMAGES_DIR)
     known_faces = {}

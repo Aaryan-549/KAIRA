@@ -1,0 +1,60 @@
+{
+  "projects": [
+    {
+      "id": "kaira",
+      "shape": "kaira",
+      "name": "KAIRA",
+      "tagline": "An autonomous mobile platform built to greet, guide and assist",
+      "accent": "#4da6ff",
+      "body": [
+        "KAIRA is a 1.8-metre autonomous mobile platform designed as a roaming reception and information assistant. It combines a tilted touchscreen kiosk head, a two-degree-of-freedom articulated arm assembly, and a differential drive base with large drive wheels and a rear stabilising caster.",
+        "The platform carries its own battery and compute in the torso chassis, allowing it to operate untethered throughout a venue."
+      ],
+      "tech": ["Python", "Computer Vision", "Speech Recognition", "Differential Drive"],
+      "team": ["Team member"],
+      "images": []
+    },
+    {
+      "id": "bikelock",
+      "shape": "bikelock",
+      "name": "Bike-Share Lock",
+      "tagline": "A smart lock that turns any bicycle into a shared one",
+      "accent": "#4ade80",
+      "body": [
+        "A connected locking mechanism that lets a bicycle be unlocked on demand by an authorised rider, then re-secured automatically when the ride ends. The lock reports its state and location so the fleet can be tracked without dedicated docking stations.",
+        "Removing the docking station is the point: any ordinary bicycle rack becomes a valid drop-off, which is what makes the scheme cheap enough to deploy across a campus."
+      ],
+      "tech": ["Embedded C", "BLE", "Mobile App"],
+      "team": ["Team member"],
+      "images": []
+    },
+    {
+      "id": "trading",
+      "shape": "trading",
+      "name": "Trading Platform",
+      "tagline": "Market data, strategy backtesting and execution in one interface",
+      "accent": "#f5a524",
+      "body": [
+        "A trading platform that ingests live market data, lets a user define and backtest a strategy against historical price series, and then run that strategy against the live feed.",
+        "The emphasis is on making the gap between a backtest and live execution as small as possible — the same strategy code path runs in both modes."
+      ],
+      "tech": ["Python", "WebSockets", "Time-Series Data"],
+      "team": ["Team member"],
+      "images": []
+    },
+    {
+      "id": "cage",
+      "shape": "cage",
+      "name": "Robo Cage",
+      "tagline": "Protective structural cage for the mobile platform",
+      "accent": "#c084fc",
+      "body": [
+        "A structural cage designed to shield the robot's internals while keeping the drive assembly and sensors accessible for servicing. The lattice geometry keeps mass low while maintaining rigidity under impact.",
+        "The model shown here is the actual CAD geometry, rendered directly from the exported mesh."
+      ],
+      "tech": ["CAD", "Blender", "3D Printing"],
+      "team": ["Team member"],
+      "images": []
+    }
+  ]
+}

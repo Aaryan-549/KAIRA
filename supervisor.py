@@ -40,8 +40,8 @@ sequential_services = [
 
 parallel_services = [
     {
-        "name": "Live API",
-        "cmd": [uv_path, "run", str(BASE_DIR / "liveapi.py")],
+        "name": "Brain",
+        "cmd": [uv_path, "run", str(BASE_DIR / "brain.py")],
         "cwd": BASE_DIR
     },
     {
@@ -104,6 +104,10 @@ def start_service(service_config):
     log(f"[Manager] Starting {name}...")
     try:
         env = os.environ.copy()
+        # faster-whisper (CTranslate2) needs CUDA 12 libs; Ollama ships them. See kaira_service/run.sh.
+        env["LD_LIBRARY_PATH"] = "/usr/local/lib/ollama/cuda_v12:/usr/lib:" + env.get("LD_LIBRARY_PATH", "")
+        env["UV_NO_SYNC"] = "1"  # a sync would reinstall the locked dlib, which needs system cblas
+        env["PYTHONUNBUFFERED"] = "1"  # otherwise child logs only appear when the buffer fills
         p = subprocess.Popen(
             cmd,
             cwd=cwd,
@@ -143,6 +147,13 @@ def main():
     if not os.getenv("VIRTUAL_ENV"):
         log("[Manager] WARNING: No virtual environment is activated.")
         log("Please activate your venv first: source .venv/bin/activate")
+
+    try:
+        requests.get("http://127.0.0.1:11434/api/tags", timeout=2)
+    except requests.RequestException:
+        log("[Manager] Ollama not running, starting 'ollama serve'...")
+        processes["Ollama"] = subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        time.sleep(3)
 
     log("--- Starting Sequential Services ---")
     for service in sequential_services:

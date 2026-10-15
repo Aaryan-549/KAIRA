@@ -1,0 +1,219 @@
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  width: 100%; height: 100%; overflow: hidden;
+  background: #06080d;
+  color: #e8edf5;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  -webkit-user-select: none; user-select: none;
+}
+
+#scene {
+  position: fixed; inset: 0;
+  width: 100%; height: 100%;
+  display: block;
+  touch-action: none;
+}
+
+#labels { position: fixed; inset: 0; pointer-events: none; }
+
+.label {
+  position: absolute;
+  left: 0; top: 0;
+  /* Positioned via transform from JS — never left/top, which would dirty
+     layout every frame and snap to whole pixels (visible jitter). */
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  text-align: center;
+  font-size: clamp(16px, 1.6vw, 26px);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-shadow: 0 2px 14px rgba(0,0,0,0.9);
+  white-space: nowrap;
+  transition: opacity 400ms ease;
+  will-change: transform;
+}
+
+/* Only rendered when the voice service is reachable — see main.js. */
+.label-badge {
+  font-size: clamp(10px, 0.82vw, 13px);
+  letter-spacing: 0.24em;
+  padding: 7px 16px;
+  border: 1px solid rgba(120, 190, 255, 0.5);
+  border-radius: 999px;
+  color: #bfe0ff;
+  background: rgba(120, 190, 255, 0.10);
+  text-shadow: none;
+  animation: badge-pulse 2.6s ease-in-out infinite;
+}
+
+/* Gentle: this is a premium exhibit, not a banner ad. Opacity and glow only —
+   no scale, which would fight the label's JS transform. */
+@keyframes badge-pulse {
+  0%, 100% { opacity: 0.62; box-shadow: 0 0 0 0 rgba(120, 190, 255, 0.0); }
+  50%      { opacity: 1;    box-shadow: 0 0 18px 0 rgba(120, 190, 255, 0.28); }
+}
+
+/* ---------------------------------------------------------------------------
+   HUD chrome
+   --------------------------------------------------------------------------- */
+
+:root {
+  --hud: rgba(120, 190, 255, 0.55);
+  --hud-dim: rgba(120, 190, 255, 0.18);
+  --hud-faint: rgba(120, 190, 255, 0.09);
+}
+
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+
+.hud-vignette {
+  position: absolute; inset: 0;
+  background: radial-gradient(ellipse 75% 65% at 50% 45%, transparent 40%, rgba(2,4,10,0.85) 100%);
+}
+
+/* A slow horizontal sweep. transform-only so it composites on the GPU. */
+.hud-scan {
+  position: absolute; left: 0; right: 0; top: 0;
+  height: 180px;
+  background: linear-gradient(to bottom, transparent, rgba(120,190,255,0.045), transparent);
+  animation: hud-sweep 9s linear infinite;
+  will-change: transform;
+}
+@keyframes hud-sweep {
+  from { transform: translate3d(0, -180px, 0); }
+  to   { transform: translate3d(0, 100vh, 0); }
+}
+
+.hud-corner {
+  position: absolute;
+  width: 74px; height: 74px;
+  border: 1px solid var(--hud);
+}
+.hud-corner.tl { top: 26px; left: 26px;  border-right: 0; border-bottom: 0; }
+.hud-corner.tr { top: 26px; right: 26px; border-left: 0;  border-bottom: 0; }
+.hud-corner.bl { bottom: 26px; left: 26px;  border-right: 0; border-top: 0; }
+.hud-corner.br { bottom: 26px; right: 26px; border-left: 0;  border-top: 0; }
+
+.hud-rule {
+  position: absolute; left: 118px; right: 118px;
+  height: 1px;
+  background: linear-gradient(to right, transparent, var(--hud-dim) 12%, var(--hud-dim) 88%, transparent);
+}
+.hud-rule.top { top: 26px; }
+.hud-rule.bottom { bottom: 26px; }
+
+/* Repeating tick marks down each side, drawn with a gradient — no extra DOM. */
+.hud-ticks {
+  position: absolute; top: 118px; bottom: 118px;
+  width: 9px;
+  background-image: repeating-linear-gradient(
+    to bottom, var(--hud-dim) 0 1px, transparent 1px 22px
+  );
+}
+.hud-ticks.left  { left: 27px; }
+.hud-ticks.right { right: 27px; }
+
+.hud-tag {
+  position: absolute;
+  font-size: 11px;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: var(--hud);
+}
+.hud-tag.topleft     { top: 44px; left: 118px; }
+.hud-tag.topright    { top: 44px; right: 118px; }
+.hud-tag.bottomleft  { bottom: 44px; left: 118px; }
+.hud-tag.bottomright { bottom: 44px; right: 118px; }
+
+#boot-error {
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: #1a0505; color: #ffb4b4;
+  font-size: 20px; line-height: 1.6; padding: 6vw;
+  text-align: left; white-space: pre-wrap; z-index: 100;
+}
+
+#boot-error[hidden] { display: none; }
+
+#detail {
+  position: fixed; top: 0; right: 0;
+  width: 46vw; height: 100%;
+  background: rgba(10, 13, 20, 0.92);
+  backdrop-filter: blur(20px);
+  border-left: 1px solid rgba(255,255,255,0.08);
+  padding: 5vh 4vw;
+  overflow-y: auto;
+  transform: translateX(0);
+  transition: transform 500ms cubic-bezier(0.4, 0, 0.2, 1);
+  z-index: 10;
+}
+
+#detail[hidden] { display: block; transform: translateX(100%); pointer-events: none; }
+
+#back {
+  appearance: none; border: 1px solid rgba(255,255,255,0.2);
+  background: transparent; color: inherit;
+  font: inherit; font-size: 18px;
+  padding: 18px 36px; border-radius: 999px;
+  margin-bottom: 4vh; cursor: pointer;
+  touch-action: manipulation;
+}
+
+#detail h1 { font-size: clamp(28px, 3vw, 48px); margin-bottom: 0.4em; }
+#detail .tagline { font-size: clamp(16px, 1.4vw, 22px); opacity: 0.7; margin-bottom: 1.6em; }
+#detail p { font-size: clamp(15px, 1.1vw, 19px); line-height: 1.7; margin-bottom: 1.2em; opacity: 0.9; }
+#detail h2 { font-size: 14px; letter-spacing: 0.16em; text-transform: uppercase; opacity: 0.5; margin: 2em 0 0.8em; }
+#detail ul { list-style: none; display: flex; flex-wrap: wrap; gap: 10px; }
+#detail li { border: 1px solid rgba(255,255,255,0.15); border-radius: 999px; padding: 8px 18px; font-size: 15px; }
+#detail img { width: 100%; border-radius: 12px; margin-top: 2em; display: block; }
+
+/* ---------------------------------------------------------------------------
+   Ask KAIRA — only rendered when the voice service is reachable
+   --------------------------------------------------------------------------- */
+
+#voice {
+  border: 1px solid rgba(120, 190, 255, 0.22);
+  border-radius: 16px;
+  padding: 24px;
+  margin-bottom: 2.4em;
+  background: rgba(120, 190, 255, 0.04);
+}
+
+#voice h2 { margin: 0 0 0.4em; }
+.voice-hint { font-size: 14px !important; opacity: 0.55 !important; margin-bottom: 1.2em !important; }
+
+#voice-btn {
+  appearance: none; width: 100%;
+  border: 1px solid rgba(120, 190, 255, 0.45);
+  background: rgba(120, 190, 255, 0.10);
+  color: #dceaff;
+  font: inherit; font-size: 19px; letter-spacing: 0.04em;
+  /* Large target: this is a touchscreen and visitors are standing up. */
+  padding: 26px; border-radius: 14px;
+  cursor: pointer; touch-action: none;
+  transition: background 180ms ease, border-color 180ms ease, transform 120ms ease;
+}
+#voice-btn:disabled { cursor: default; }
+
+#voice-btn[data-state="listening"] {
+  background: rgba(74, 222, 128, 0.18);
+  border-color: rgba(74, 222, 128, 0.65);
+  transform: scale(0.985);
+}
+#voice-btn[data-state="thinking"] {
+  background: rgba(245, 165, 36, 0.15);
+  border-color: rgba(245, 165, 36, 0.55);
+}
+#voice-btn[data-state="speaking"] {
+  background: rgba(77, 166, 255, 0.18);
+  border-color: rgba(77, 166, 255, 0.65);
+}
+
+#voice-log { margin-top: 1.4em; max-height: 34vh; overflow-y: auto; }
+.voice-line {
+  font-size: 16px !important; line-height: 1.6 !important;
+  margin-bottom: 0.7em !important; padding-left: 0.9em;
+  border-left: 2px solid transparent;
+}
+.voice-you   { opacity: 0.6 !important; border-left-color: rgba(255,255,255,0.25); }
+.voice-kaira { opacity: 0.95 !important; border-left-color: rgba(120,190,255,0.6); }
+.voice-sys   { opacity: 0.5 !important; font-style: italic; border-left-color: rgba(255,120,120,0.5); }

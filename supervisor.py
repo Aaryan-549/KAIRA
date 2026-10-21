@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+import shutil
 import subprocess
 import time
 import sys
@@ -151,9 +152,12 @@ def main():
     try:
         requests.get("http://127.0.0.1:11434/api/tags", timeout=2)
     except requests.RequestException:
-        log("[Manager] Ollama not running, starting 'ollama serve'...")
-        processes["Ollama"] = subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        time.sleep(3)
+        if not shutil.which("ollama"):  # in Docker, Ollama is its own container
+            log("[Manager] WARNING: Ollama unreachable at 127.0.0.1:11434, answers will fail until it is up.")
+        else:
+            log("[Manager] Ollama not running, starting 'ollama serve'...")
+            processes["Ollama"] = subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(3)
 
     log("--- Starting Sequential Services ---")
     for service in sequential_services:

@@ -1,0 +1,9 @@
+.git
+.venv
+**/__pycache__
+exhibit
+face_reco/models
+face_reco/cache
+kaira_service/models
+.env
+*.log

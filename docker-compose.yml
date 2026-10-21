@@ -1,0 +1,44 @@
+# Before `docker compose up`, allow the container onto your display:  xhost +local:
+# Host networking: the services already talk over 127.0.0.1, and the Jetson stays reachable on the LAN.
+services:
+  ollama:
+    image: ollama/ollama
+    network_mode: host
+    volumes: [ollama:/root/.ollama]
+    deploy: &gpu
+      resources:
+        reservations:
+          devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
+
+  ollama-pull:  # one-shot: fetch the model, then exit
+    image: ollama/ollama
+    network_mode: host
+    depends_on: [ollama]
+    entrypoint: ["sh", "-c", "until ollama list >/dev/null 2>&1; do sleep 1; done; ollama pull ${KAIRA_LLM_MODEL:-qwen3.5:2b}"]
+
+  kaira:
+    build: .
+    network_mode: host
+    depends_on:
+      ollama-pull: {condition: service_completed_successfully}
+    deploy: *gpu
+    devices:
+      - /dev/video0
+      - /dev/snd
+    environment:
+      DISPLAY: ${DISPLAY:-:0}
+      PULSE_SERVER: unix:/run/pulse/native
+      KAIRA_LLM_MODEL: ${KAIRA_LLM_MODEL:-qwen3.5:2b}
+    volumes:
+      - /tmp/.X11-unix:/tmp/.X11-unix
+      - ${XDG_RUNTIME_DIR:-/run/user/1000}/pulse/native:/run/pulse/native
+      - hf-cache:/root/.cache/huggingface               # whisper + embedding models
+      - piper-voice:/app/kaira_service/models           # TTS voice
+      - face-cache:/app/face_reco/cache
+      - ./face_reco/images:/app/face_reco/images:ro     # add people without rebuilding
+
+volumes:
+  ollama:
+  hf-cache:
+  piper-voice:
+  face-cache:

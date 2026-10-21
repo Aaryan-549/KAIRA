@@ -198,3 +198,9 @@ camera_service/signed_photos/
 
 # Piper voice models (63MB, downloaded on first run)
 kaira_service/models/
+
+# runtime caches
+face_reco/cache/
+camera_service/signature_temp.png
+conversation_history.json
+*.log

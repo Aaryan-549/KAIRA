@@ -1,7 +1,7 @@
 """Webcam + face recognition, one process.
 
   PUB :5555  camera_0          frames for the UI camera page and the photo booth
-  PUB :5558  current_identity  {"identity": name|"Unknown"}, sent on change (and every 2s)
+  PUB :5558  current_identity  {"people": [known names], "unknown": n}, sent on change (and every 2s)
 
 Known people: face_reco/images/<Name>/*.jpg|png. Uses OpenCV's YuNet detector and
 SFace recogniser, downloaded into face_reco/models on first run.
@@ -23,7 +23,8 @@ MODELS = {
 }
 MATCH_THRESHOLD = 0.363   # SFace cosine similarity; OpenCV's recommended value
 RECOGNISE_EVERY = 5       # frames; recognition is the expensive part
-CONFIRM_FRAMES = 3        # consecutive agreeing checks before the identity changes
+CONFIRM_FRAMES = 3        # consecutive agreeing checks before a person is recognised
+LOST_FRAMES = 18          # consecutive "Unknown" checks (~3s) before they count as gone
 CAMERA_INDEX = int(os.environ.get("KAIRA_CAMERA", "0"))
 
 
@@ -66,17 +67,23 @@ def load_known():
 
 
 def identify(img, known):
+    """Return (sorted names of known people in frame, number of unrecognised faces)."""
     found = faces_in(img)
     if found is None:
-        return "Unknown"
-    best, best_score = "Unknown", MATCH_THRESHOLD
+        return (), 0
+    names, unknown = set(), 0
     for face in found:
         feat = embed(img, face)
+        best, best_score = None, MATCH_THRESHOLD
         for name, ref in known.items():
             score = recogniser.match(feat, ref, cv2.FaceRecognizerSF_FR_COSINE)
             if score > best_score:
                 best, best_score = name, score
-    return best
+        if best:
+            names.add(best)
+        else:
+            unknown += 1
+    return tuple(sorted(names)), unknown
 
 
 def main():
@@ -94,7 +101,7 @@ def main():
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera {CAMERA_INDEX}")
 
-    current, candidate, streak, n, last_pub = "Unknown", "Unknown", 0, 0, 0.0
+    current, candidate, streak, n, last_pub = ((), 0), ((), 0), 0, 0, 0.0
     while True:
         ok, frame = cap.read()
         if not ok:
@@ -109,13 +116,16 @@ def main():
         seen = identify(frame, known)
         streak = streak + 1 if seen == candidate else 1
         candidate = seen
-        changed = streak >= CONFIRM_FRAMES and seen != current
+        # Someone leaving (fewer faces, or a known person gone) must hold for longer than someone
+        # arriving, so a missed detection or a turned head doesn't make people flicker in and out.
+        leaving = len(seen[0]) + seen[1] < len(current[0]) + current[1] or not set(current[0]) <= set(seen[0])
+        changed = seen != current and streak >= (LOST_FRAMES if leaving else CONFIRM_FRAMES)
         if changed:
             current = seen
-            print(f"Identity: {current}")
+            print(f"People: {list(current[0])} + {current[1]} unknown")
         # Re-send periodically so a subscriber that starts late still learns who is there.
         if changed or time.time() - last_pub > 2:
-            ids.send_multipart([b"current_identity", json.dumps({"identity": current}).encode()])
+            ids.send_multipart([b"current_identity", json.dumps({"people": list(current[0]), "unknown": current[1]}).encode()])
             last_pub = time.time()
 
 

@@ -1,53 +1,80 @@
-"""KAIRA voice loop on the Gemini Live API: one WebSocket, mic streamed in, speech streamed out.
+"""KAIRA voice loop with local speech: mic -> Whisper (local) -> Gemini text -> Piper (local) -> speaker.
 
-Gemini does voice detection, transcription and speech itself. Talking over KAIRA interrupts it
-(barge-in): the server sends `interrupted` and queued playback is dropped.
+Only text goes to Google: the transcript of what was said, recent conversation, the knowledge
+files and who the camera sees. Audio never leaves the machine.
+
+- Silero VAD (bundled with faster-whisper) decides when someone is speaking, so noise doesn't count.
+- Gemini's answer is streamed and spoken sentence by sentence while the rest is still arriving.
+- Talking over KAIRA stops it (barge-in); what you said becomes the next question.
 
 The UI reads `state` via get_state() and calls enable_conversation_mode / start_recording /
 stop_recording. Who is in front of the camera arrives from camera.py on ZMQ :5558.
 """
-import asyncio
-import base64
+import io
 import json
 import logging
 import os
 import queue
+import re
+import subprocess
+import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import wave
+from collections import deque
 from pathlib import Path
 
 import numpy as np
 import pyaudio
-import websockets
 import zmq
 from dotenv import load_dotenv
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s core: %(message)s")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+for noisy in ("httpx", "httpx2", "huggingface_hub", "faster_whisper"):
+    logging.getLogger(noisy).setLevel(logging.WARNING)
 log = logging.getLogger("core")
 
-load_dotenv(Path(__file__).parent / ".env")
+ROOT = Path(__file__).parent
+load_dotenv(ROOT / ".env")
 API_KEY = os.environ.get("GEMINI_API_KEY", "")
-MODEL = os.environ.get("KAIRA_LIVE_MODEL", "gemini-3.1-flash-live-preview")
-VOICE = os.environ.get("KAIRA_VOICE", "Kore")
-URL = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
+CHAT_MODEL = os.environ.get("KAIRA_CHAT_MODEL", "gemini-2.5-flash")
+WHISPER_MODEL = os.environ.get("KAIRA_WHISPER_MODEL", "base.en")
+WHISPER_DEVICE = os.environ.get("KAIRA_WHISPER_DEVICE", "cpu")
+PIPER_VOICE = os.environ.get("KAIRA_PIPER_VOICE", "en_US-lessac-medium")
+VOICE_DIR = ROOT / "voices"
 
-MIC_RATE, OUT_RATE, CHUNK = 16000, 24000, 1600   # 100ms mic chunks
-OUT_PIECE = OUT_RATE // 10 * 2                   # 100ms of 16-bit output: fast interrupt, mouth sync
-IDLE_TIMEOUT = 30.0     # seconds with nobody talking before the session closes
-GREET_COOLDOWN = 300    # seconds before the same person is greeted again
-# While KAIRA speaks, mic audio quieter than this is sent as silence so KAIRA's own voice from
-# the speakers doesn't interrupt it. Speak louder than this to barge in. Lower it with headphones.
+MIC_RATE, CHUNK = 16000, 1536   # 96ms mic chunks = 3 Silero windows of 512 samples
+CHUNK_S = CHUNK / MIC_RATE
+SPEECH_PROB = 0.5      # Silero probability that counts as speech
+SILENCE_END = 0.8      # seconds of non-speech that end an utterance
+PRE_ROLL = 3           # chunks kept from before speech started, so the first word isn't clipped
+MAX_UTTERANCE = 15.0   # seconds
+WAIT_FOR_SPEECH = 10.0 # seconds of nobody talking before the conversation ends
+MAX_HISTORY = 6        # exchanges remembered
+GREET_COOLDOWN = 300   # seconds before the same person is greeted again
+# Barge-in: while KAIRA speaks, the mic needs BARGE_IN_CHUNKS consecutive chunks that are speech
+# (Silero) AND louder than BARGE_IN_LEVEL, so KAIRA's own echo doesn't count. Without echo
+# cancellation KAIRA's voice reaches the mic as speech, so these must be strict. start.sh turns on
+# echo cancellation and relaxes them to 2 chunks above 500, measured against a real interruption.
 BARGE_IN_LEVEL = float(os.environ.get("KAIRA_BARGE_IN_LEVEL", "4000"))
-ECHO_TAIL = 0.6        # seconds the gate stays on after playback (speaker buffer + room echo)
+BARGE_IN_CHUNKS = int(os.environ.get("KAIRA_BARGE_IN_CHUNKS", "3"))
+# Names Whisper would otherwise misspell.
+WHISPER_HINT = "KAIRA, SatDog, Thapar Institute, TIET, DoSA, Dr. Meenakshi Rana, Dr. Shalini Batra, Shaurya."
+# Sentence boundary, except after titles ("Dr. Batra" must stay one sentence).
+SENTENCE_END = re.compile(r"(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)(?<!\bProf\.)(?<!\bSt\.)(?<=[.!?])\s+")
 
-KNOWLEDGE = "\n\n".join(p.read_text() for p in sorted((Path(__file__).parent / "knowledge").glob("*.md")))
+KNOWLEDGE = "\n\n".join(p.read_text() for p in sorted((ROOT / "knowledge").glob("*.md")))
 SYSTEM = f"""You are KAIRA, a warm, friendly robot assistant built by students at Thapar Institute \
-of Engineering and Technology. You are speaking out loud with a visitor.
+of Engineering and Technology. Your replies are spoken aloud by a speech synthesiser.
 - Answer from the KNOWLEDGE below. If it does not cover the question, say so briefly and offer \
 what you can talk about. Never invent facts about people.
-- Keep answers to one to three short spoken sentences.
-- You will receive notes in square brackets about who is in front of the camera. Use them to \
-address people by name; never read the notes aloud.
+- Keep answers to one to three short spoken sentences. No lists, markdown or emoji.
+- You can see through a camera with face recognition; CAMERA below says who is in front of you \
+right now. Use it to address people by name and to answer "who am I" or "who is here". Only \
+call someone by a name CAMERA gives; never guess a name from the KNOWLEDGE.
+- The visitor's words come from speech recognition and may contain mistakes; guess sensibly.
 
 KNOWLEDGE:
 {KNOWLEDGE}"""
@@ -55,6 +82,51 @@ KNOWLEDGE:
 
 def level(chunk: bytes) -> float:
     return float(np.sqrt(np.mean(np.frombuffer(chunk, np.int16).astype(np.float32) ** 2)))
+
+
+def gemini_stream(contents, system):
+    """Yield the answer text as it streams in."""
+    body = {"systemInstruction": {"parts": [{"text": system}]}, "contents": contents,
+            "generationConfig": {"thinkingConfig": {"thinkingBudget": 0}}}
+    req = urllib.request.Request(
+        f"https://generativelanguage.googleapis.com/v1beta/models/{CHAT_MODEL}:streamGenerateContent?alt=sse",
+        data=json.dumps(body).encode(), headers={"Content-Type": "application/json", "x-goog-api-key": API_KEY})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            for line in r:
+                if line.startswith(b"data: "):
+                    for part in json.loads(line[6:])["candidates"][0].get("content", {}).get("parts", []):
+                        yield part.get("text", "")
+    except urllib.error.HTTPError as e:
+        raise RuntimeError(f"Gemini HTTP {e.code}: {e.read()[:300]!r}") from None
+
+
+def sentences(chunks):
+    """Regroup streamed text into whole sentences."""
+    buf = ""
+    for chunk in chunks:
+        buf += chunk
+        *done, buf = SENTENCE_END.split(buf)
+        yield from (s.strip() for s in done if s.strip())
+    if buf.strip():
+        yield buf.strip()
+
+
+class Vad:
+    """Silero speech probability per mic chunk, with the previous chunk as context."""
+    def __init__(self):
+        from faster_whisper.vad import get_vad_model
+        self.model = get_vad_model()
+        self.prev = np.zeros(CHUNK, np.float32)
+
+    def reset(self):
+        self.prev[:] = 0
+
+    def __call__(self, data: bytes) -> float:
+        cur = np.frombuffer(data, np.int16).astype(np.float32) / 32768.0
+        probs = self.model(np.concatenate([self.prev, cur]))
+        self.prev = cur
+        return float(np.max(probs[-CHUNK // 512:]))
 
 
 class KAIRACore:
@@ -67,15 +139,31 @@ class KAIRACore:
             'listening_state': 'WAITING', 'in_conversation_mode': False,
         }
         self.audio = pyaudio.PyAudio()
-        self.identity = "Unknown"
+        self.identity = "Unknown"   # first recognised person, or "Unknown"
+        self.people = []            # everyone recognised in frame
+        self.unknown_faces = 0      # faces in frame KAIRA doesn't know
         self.last_greeted = {}
+        self.history = []           # Gemini "contents" turns
         self.active = False
         self.running = False
-        self.playback = queue.Queue()
-        self.loop = asyncio.new_event_loop()
-        self.outbox = None          # asyncio.Queue of JSON messages for the open session
-        self.last_activity = 0.0
-        self.last_played = 0.0
+        self._load_models()
+
+    def _load_models(self):
+        from faster_whisper import WhisperModel
+        from piper import PiperVoice
+
+        t0 = time.time()
+        self.stt = WhisperModel(WHISPER_MODEL, device=WHISPER_DEVICE,
+                                compute_type="int8" if WHISPER_DEVICE == "cpu" else "float16")
+        voice = VOICE_DIR / f"{PIPER_VOICE}.onnx"
+        if not voice.exists():
+            VOICE_DIR.mkdir(exist_ok=True)
+            log.info("downloading Piper voice %s", PIPER_VOICE)
+            subprocess.run([sys.executable, "-m", "piper.download_voices", PIPER_VOICE], cwd=VOICE_DIR, check=True)
+        self.tts = PiperVoice.load(str(voice))
+        self.vad = Vad()
+        log.info("speech models loaded in %.1fs (whisper %s on %s, piper %s)",
+                 time.time() - t0, WHISPER_MODEL, WHISPER_DEVICE, PIPER_VOICE)
 
     # ---- API used by the UI -------------------------------------------------
     def get_state(self):
@@ -83,12 +171,10 @@ class KAIRACore:
 
     def enable_conversation_mode(self, greeting=None):
         if self.active:
-            if greeting:
-                self._send_text(greeting, respond=True)
             return
         self.active = True
         self._set(in_conversation_mode=True)
-        asyncio.run_coroutine_threadsafe(self._session(greeting), self.loop)
+        threading.Thread(target=self._conversation, args=(greeting,), daemon=True).start()
 
     def start_recording(self):
         self.enable_conversation_mode()
@@ -98,24 +184,23 @@ class KAIRACore:
 
     def start(self):
         self.running = True
-        threading.Thread(target=self.loop.run_forever, daemon=True).start()
         threading.Thread(target=self._identity_listener, daemon=True).start()
-        threading.Thread(target=self._player, daemon=True).start()
-        log.info("ready (model=%s)", MODEL)
+        log.info("ready (chat=%s)", CHAT_MODEL)
 
     def stop(self):
         self.running = self.active = False
         time.sleep(0.3)
         self.audio.terminate()
 
-    # ---- internals ----------------------------------------------------------
-    def _set(self, **kw):
-        self.state.update(kw)
-
-    def _send_text(self, text, respond):
-        if self.outbox:
-            msg = {"clientContent": {"turns": [{"role": "user", "parts": [{"text": text}]}], "turnComplete": respond}}
-            self.loop.call_soon_threadsafe(self.outbox.put_nowait, msg)
+    # ---- who is in front of the camera -------------------------------------
+    def describe_people(self):
+        known, n = self.people, self.unknown_faces
+        if not known and not n:
+            return "No one is in front of the camera."
+        parts = list(known) + ([f"{n} person you don't recognise" if n == 1 else f"{n} people you don't recognise"] if n else [])
+        listing = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+        total = len(known) + n
+        return f"{'There is one person' if total == 1 else f'There are {total} people'} in front of the camera: {listing}."
 
     def _identity_listener(self):
         sub = zmq.Context.instance().socket(zmq.SUB)
@@ -124,132 +209,174 @@ class KAIRACore:
         while self.running:
             if not sub.poll(500):
                 continue
-            name = json.loads(sub.recv_multipart()[1]).get("identity", "Unknown")
-            if name == self.identity:
+            data = json.loads(sub.recv_multipart()[1])
+            people, unknown = data.get("people", []), data.get("unknown", 0)
+            if people == self.people and unknown == self.unknown_faces:
                 continue
-            log.info("identity: %s", name)
-            self.identity = name
-            if name == "Unknown":
-                continue
-            if time.time() - self.last_greeted.get(name, 0) > GREET_COOLDOWN:
-                self.last_greeted[name] = time.time()
-                self.enable_conversation_mode(
-                    greeting=f"[{name} has just walked up to you. Greet them by saying exactly: Hi {name}, how are you?]")
-            else:
-                self._send_text(f"[The person in front of you is now {name}.]", respond=False)
+            arrived = [p for p in people if p not in self.people]
+            self.people, self.unknown_faces = people, unknown
+            self.identity = people[0] if people else "Unknown"
+            log.info("people: %s", self.describe_people())
+            to_greet = [p for p in arrived if time.time() - self.last_greeted.get(p, 0) > GREET_COOLDOWN]
+            for p in to_greet:
+                self.last_greeted[p] = time.time()
+            if to_greet and not self.active:
+                self.enable_conversation_mode(greeting=f"Hi {' and '.join(to_greet)}, how are you?")
 
-    def _player(self):
-        out = self.audio.open(format=pyaudio.paInt16, channels=1, rate=OUT_RATE, output=True)
-        while self.running:
-            try:
-                chunk = self.playback.get(timeout=0.2)
-            except queue.Empty:
-                if self.state['is_kaira_speaking']:
-                    self._set(is_kaira_speaking=False, normalized_amplitude=0.0, last_sentence_time=time.time(),
-                              listening_state='LISTENING' if self.active else 'WAITING')
-                continue
-            self._set(is_kaira_speaking=True, listening_state='SPEAKING',
-                      normalized_amplitude=min(1.0, level(chunk) / 6000))
-            out.write(chunk)
-            self.last_played = time.time()
-        out.close()
+    # ---- conversation loop --------------------------------------------------
+    def _set(self, **kw):
+        self.state.update(kw)
 
-    def _interrupt(self):
-        while True:
-            try:
-                self.playback.get_nowait()
-            except queue.Empty:
-                return
-
-    async def _session(self, greeting):
-        self.outbox = asyncio.Queue()
+    def _conversation(self, greeting=None):
+        carry = []  # mic audio captured while barging in
         try:
-            async with websockets.connect(URL, additional_headers={"x-goog-api-key": API_KEY},
-                                          max_size=None) as ws:
-                await ws.send(json.dumps({"setup": {
-                    "model": f"models/{MODEL}",
-                    "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
-                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": VOICE}}}},
-                    "systemInstruction": {"parts": [{"text": SYSTEM}]},
-                    "inputAudioTranscription": {}, "outputAudioTranscription": {},
-                    "contextWindowCompression": {"slidingWindow": {}},
-                }}))
-                await ws.recv()  # setupComplete
-                log.info("live session open")
-                self._set(listening_state='LISTENING', display_text="Listening...", kaira_response_text="")
-                if greeting:
-                    self._send_text(greeting, respond=True)
-                elif self.identity != "Unknown":
-                    self._send_text(f"[The person in front of you is {self.identity}.]", respond=False)
-                self.last_activity = time.time()
-                tasks = [asyncio.create_task(c) for c in (self._mic(), self._sender(ws), self._receiver(ws))]
-                await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for t in tasks:
-                    t.cancel()
-        except Exception as e:
-            if self.active:
-                log.error("live session failed: %r", e)
-                self._set(kaira_response_text="Sorry, I lost my connection. Please try again.",
-                          last_sentence_time=time.time())
-        finally:
-            self.active = False
-            self.outbox = None
-            self._set(in_conversation_mode=False, normalized_amplitude=0.0,
-                      listening_state='SPEAKING' if self.state['is_kaira_speaking'] else 'WAITING')
-            log.info("live session closed")
+            if greeting:
+                said, carry = self._speak(iter([greeting]))
+                self.history.append({"role": "model", "parts": [{"text": said}]})
+            while self.active and self.running:
+                pcm = self._record(carry)
+                carry = []
+                if pcm is None:
+                    break
+                carry = self._respond(pcm)
+        except Exception:
+            log.exception("conversation failed")
+            self._set(kaira_response_text="Sorry, something went wrong. Please try again.",
+                      last_sentence_time=time.time())
+        self.active = False
+        self._set(listening_state='WAITING', in_conversation_mode=False, normalized_amplitude=0.0)
 
-    async def _mic(self):
+    def _record(self, frames):
+        """Return one utterance as 16kHz PCM (starting with `frames`), or None if nobody spoke."""
+        self._set(listening_state='LISTENING', display_text="Listening...", is_final_sentence=False,
+                  kaira_response_text="")
         stream = self.audio.open(format=pyaudio.paInt16, channels=1, rate=MIC_RATE, input=True,
                                  frames_per_buffer=CHUNK)
-        silence = bytes(CHUNK * 2)
+        self.vad.reset()
+        frames = list(frames)
+        pre = deque(maxlen=PRE_ROLL)
+        spoken, quiet, waited = len(frames) * CHUNK_S, 0.0, 0.0
         try:
-            while self.active and self.running:
-                data = await asyncio.to_thread(stream.read, CHUNK, exception_on_overflow=False)
-                rms = level(data)
-                echo_possible = self.state['is_kaira_speaking'] or time.time() - self.last_played < ECHO_TAIL
-                if not echo_possible:
-                    self._set(normalized_amplitude=min(1.0, rms / 4000))
-                elif rms < BARGE_IN_LEVEL:
-                    # ponytail: level gate instead of echo cancellation; headphones or OS AEC do better
-                    data = silence
-                await self.outbox.put({"realtimeInput": {"audio": {
-                    "data": base64.b64encode(data).decode(), "mimeType": f"audio/pcm;rate={MIC_RATE}"}}})
-                if time.time() - self.last_activity > IDLE_TIMEOUT and not self.state['is_kaira_speaking']:
-                    log.info("idle, closing session")
-                    return
+            while self.active:
+                data = stream.read(CHUNK, exception_on_overflow=False)
+                is_speech = self.vad(data) > SPEECH_PROB
+                self._set(normalized_amplitude=min(1.0, level(data) / 4000))
+                if not frames:
+                    if not is_speech:
+                        pre.append(data)
+                        waited += CHUNK_S
+                        if waited > WAIT_FOR_SPEECH:
+                            return None
+                        continue
+                    frames.extend(pre)
+                frames.append(data)
+                spoken += CHUNK_S
+                quiet = 0.0 if is_speech else quiet + CHUNK_S
+                if quiet > SILENCE_END or spoken > MAX_UTTERANCE:
+                    return b"".join(frames)
+            return None
         finally:
             stream.close()
+            self._set(normalized_amplitude=0.0)
 
-    async def _sender(self, ws):
-        while True:
-            await ws.send(json.dumps(await self.outbox.get()))
+    def _transcribe(self, pcm: bytes) -> str:
+        audio = np.frombuffer(pcm, np.int16).astype(np.float32) / 32768.0
+        segments, _ = self.stt.transcribe(audio, language="en", beam_size=1, initial_prompt=WHISPER_HINT,
+                                          vad_filter=True)
+        return " ".join(s.text.strip() for s in segments).strip()
 
-    async def _receiver(self, ws):
-        heard, said = "", ""
-        async for raw in ws:
-            sc = json.loads(raw).get("serverContent")
-            if not sc:
-                continue
-            self.last_activity = time.time()
-            if sc.get("interrupted"):
-                log.info("barge-in: KAIRA interrupted")
-                self._interrupt()
-            if "inputTranscription" in sc:
-                if said:  # first words of a new user turn
-                    heard, said = "", ""
-                heard += sc["inputTranscription"].get("text", "")
-                self._set(display_text=heard.strip(), is_final_sentence=True, kaira_response_text="",
-                          last_sentence_time=time.time())
-            for part in sc.get("modelTurn", {}).get("parts", []):
-                if "inlineData" in part:
-                    pcm = base64.b64decode(part["inlineData"]["data"])
-                    for i in range(0, len(pcm), OUT_PIECE):
-                        self.playback.put(pcm[i:i + OUT_PIECE])
-            if "outputTranscription" in sc:
-                said += sc["outputTranscription"].get("text", "")
-                self._set(kaira_response_text=said.strip(), display_text="", last_sentence_time=time.time())
-            if sc.get("turnComplete"):
-                if heard or said:
-                    log.info("heard=%r said=%r (visitor=%s)", heard.strip(), said.strip(), self.identity)
-                if "stop kaira" in heard.lower():
-                    return
+    def _respond(self, pcm: bytes):
+        self._set(listening_state='THINKING', display_text="...", is_final_sentence=True,
+                  last_sentence_time=time.time())
+        t0 = time.time()
+        heard = self._transcribe(pcm)
+        if not heard:
+            self._set(display_text="", is_final_sentence=False)
+            return []
+        self._set(display_text=heard, last_sentence_time=time.time())
+        log.info("stt %.1fs heard=%r (%s)", time.time() - t0, heard, self.describe_people())
+        if "stop kaira" in heard.lower():
+            self.active = False
+            return []
+        turns = self.history + [{"role": "user", "parts": [{"text": heard}]}]
+        self.t_asked = time.time()
+        said, carry = self._speak(sentences(gemini_stream(turns, f"{SYSTEM}\n\nCAMERA: {self.describe_people()}")))
+        self.history = (turns + [{"role": "model", "parts": [{"text": said}]}])[-MAX_HISTORY * 2:]
+        return carry
+
+    def _synth(self, text: str):
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            self.tts.synthesize_wav(text, w)
+        buf.seek(0)
+        with wave.open(buf) as w:
+            return w.getframerate(), w.readframes(w.getnframes())
+
+    def _speak(self, sentence_iter):
+        """Speak sentences as they arrive, listening for barge-in.
+
+        Returns (text actually spoken, mic chunks captured if interrupted else []).
+        A producer thread pulls the next sentence and synthesises it while the current one plays.
+        """
+        ready = queue.Queue()  # answers are 1-3 sentences, so synthesising ahead is cheap
+        stop = threading.Event()
+
+        def produce():
+            try:
+                for s in sentence_iter:
+                    if stop.is_set():
+                        return
+                    ready.put((s, *self._synth(s)))
+            except Exception as e:
+                log.error("answer failed: %s", e)
+                ready.put(("Sorry, I couldn't reach my brain just now.",
+                           *self._synth("Sorry, I couldn't reach my brain just now.")))
+            finally:
+                ready.put(None)
+
+        threading.Thread(target=produce, daemon=True).start()
+        mic = self.audio.open(format=pyaudio.paInt16, channels=1, rate=MIC_RATE, input=True,
+                              frames_per_buffer=CHUNK)
+        self.vad.reset()
+        out, out_rate, spoken, loud, first = None, None, [], [], True
+        try:
+            while (item := ready.get()) is not None:
+                text, rate, pcm = item
+                if first and hasattr(self, "t_asked"):
+                    log.info("first sentence ready %.1fs after the question", time.time() - self.t_asked)
+                first = False
+                if out is None or rate != out_rate:
+                    if out:
+                        out.close()
+                    out, out_rate = self.audio.open(format=pyaudio.paInt16, channels=1, rate=rate, output=True), rate
+                spoken.append(text)
+                self._set(listening_state='SPEAKING', is_kaira_speaking=True, display_text="",
+                          kaira_response_text=" ".join(spoken), is_final_sentence=False)
+                step = rate // 10 * 2  # 100ms of output
+                for i in range(0, len(pcm), step):
+                    if not self.active:
+                        stop.set()
+                        return " ".join(spoken), []
+                    chunk = pcm[i:i + step]
+                    self._set(normalized_amplitude=min(1.0, level(chunk) / 6000))
+                    out.write(chunk)
+                    while mic.get_read_available() >= CHUNK:
+                        data = mic.read(CHUNK, exception_on_overflow=False)
+                        if self.vad(data) > SPEECH_PROB and level(data) > BARGE_IN_LEVEL:
+                            loud.append(data)
+                        else:
+                            loud = []
+                        if len(loud) >= BARGE_IN_CHUNKS:
+                            log.info("barge-in: KAIRA interrupted")
+                            stop.set()
+                            spoken[-1] += " -"
+                            return " ".join(spoken), loud
+            if out:
+                out.stop_stream()  # let buffered audio finish
+            log.info("said=%r", " ".join(spoken))
+            return " ".join(spoken), []
+        finally:
+            if out:
+                out.close()
+            mic.close()
+            self._set(is_kaira_speaking=False, normalized_amplitude=0.0, last_sentence_time=time.time())

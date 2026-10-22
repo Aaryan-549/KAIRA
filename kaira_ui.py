@@ -103,6 +103,7 @@ class KAIRAUI:
         # Overlay message when launching external services (e.g., photo booth)
         self.overlay_message = None
 
+        self.start_camera_receiver_thread()  # feeds the dashboard preview and the camera page
         print("KAIRA UI initialized.")   
 
     def update_animations(self, dt):
@@ -246,6 +247,7 @@ class KAIRAUI:
 
         # Draw mic animation on the dashboard surface
         self.draw_3d_mic_animation_on_surface(surface)
+        self.draw_camera_preview(surface)
         
         # Caption text
         if self.kaira_response_text:
@@ -290,6 +292,26 @@ class KAIRAUI:
         bg_surf.fill((0, 0, 0, 150))
         surface.blit(bg_surf, bg_rect)
         surface.blit(hint_surf, hint_rect)
+
+    def draw_camera_preview(self, surface):
+        """Live camera thumbnail (top-left) labelled with who face recognition sees."""
+        frame = cam_demo.get_latest_frame()
+        w = max(240, self.screen_width // 6)
+        x, y = 20, 20
+        if frame is None:
+            h = w * 9 // 16
+            pygame.draw.rect(surface, (20, 25, 35), (x, y, w, h), border_radius=8)
+            msg = self.mic_button_font.render("Camera starting...", True, (120, 120, 120))
+            surface.blit(msg, msg.get_rect(center=(x + w // 2, y + h // 2)))
+        else:
+            h = w * frame.shape[0] // frame.shape[1]
+            rgb = cv2.cvtColor(cv2.resize(frame, (w, h)), cv2.COLOR_BGR2RGB)
+            surface.blit(pygame.image.frombuffer(rgb.tobytes(), (w, h), "RGB"), (x, y))
+        pygame.draw.rect(surface, self.accent_color_dim, (x, y, w, h), 2, border_radius=8)
+        known, n = self.core.people, self.core.unknown_faces
+        text = ", ".join(known + ([f"{n} unknown"] if n else [])) or "No one in view"
+        label = self.mic_button_font.render(text, True, self.accent_color if known else (150, 150, 150))
+        surface.blit(label, (x, y + h + 8))
 
     def draw_wrapped_text_on_surface(self, surface, text, font, color, center_x, bottom_y, max_width):
         """Helper function to draw word-wrapped text on a given surface"""

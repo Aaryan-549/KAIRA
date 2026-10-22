@@ -198,3 +198,5 @@ camera_service/signed_photos/
 
 # Piper voice models (63MB, downloaded on first run)
 kaira_service/models/
+voices/
+*.mp4
